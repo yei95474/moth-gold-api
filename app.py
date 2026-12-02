@@ -1,0 +1,178 @@
+import logging
+import os
+from urllib.parse import urlparse
+
+from flask import Flask, request
+from flask_cors import CORS
+from werkzeug.exceptions import HTTPException
+
+from moth_gold.auth import require_contributor
+from moth_gold.database import create_database
+from moth_gold.errors import (
+    ApiError,
+    DatabaseConfigurationError,
+    DatabaseRequestError,
+)
+from moth_gold.listings import create_offers, create_requests, list_offers, list_requests
+from moth_gold.responses import response
+
+
+def _cors_origins():
+    configured = os.environ.get(
+        "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+    )
+    origins = [origin.strip() for origin in configured.split(",") if origin.strip()]
+    for origin in origins:
+        parsed = urlparse(origin)
+        if (
+            "*" in origin
+            or parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
+            raise RuntimeError("CORS_ORIGINS must contain explicit HTTP(S) origins")
+        if parsed.path or parsed.query or parsed.fragment:
+            raise RuntimeError("CORS_ORIGINS entries must not include paths")
+        try:
+            parsed.port
+        except ValueError as error:
+            raise RuntimeError("CORS_ORIGINS contains an invalid port") from error
+    return origins
+
+
+def create_app(database_factory=None):
+    application = Flask(__name__)
+    application.config["MAX_CONTENT_LENGTH"] = 512 * 1024
+    application.extensions["database_factory"] = database_factory or create_database
+    CORS(
+        application,
+        resources={r"/api/*": {"origins": _cors_origins()}},
+        allow_headers=["Authorization", "Content-Type"],
+        methods=["GET", "POST", "OPTIONS"],
+        supports_credentials=False,
+    )
+
+    @application.errorhandler(ApiError)
+    def handle_api_error(error):
+        return response(None, error.code, error.message, error.status)
+
+    @application.errorhandler(DatabaseConfigurationError)
+    def handle_database_configuration_error(error):
+        application.logger.error("Database configuration error: %s", error)
+        return response(
+            None,
+            "CONFIGURATION_ERROR",
+            "The service is not configured.",
+            503,
+        )
+
+    @application.errorhandler(DatabaseRequestError)
+    def handle_database_request_error(error):
+        application.logger.exception("Database request error")
+        return response(
+            None,
+            "DATABASE_UNAVAILABLE",
+            "The database is temporarily unavailable.",
+            503,
+        )
+
+    @application.errorhandler(HTTPException)
+    def handle_http_error(error):
+        if error.code == 413:
+            return response(
+                None,
+                "PAYLOAD_TOO_LARGE",
+                "The request body is too large.",
+                413,
+            )
+        if error.code == 404:
+            return response(None, "NOT_FOUND", "The requested route was not found.", 404)
+        return response(
+            None,
+            "INVALID_REQUEST",
+            "The request could not be processed.",
+            error.code or 400,
+        )
+
+    @application.errorhandler(Exception)
+    def handle_unexpected_error(error):
+        application.logger.exception("Unhandled API exception")
+        return response(
+            None,
+            "INTERNAL_ERROR",
+            "An unexpected server error occurred.",
+            500,
+        )
+
+    def database():
+        return application.extensions["database_factory"]()
+
+    @application.before_request
+    def cors_preflight():
+        if request.method == "OPTIONS" and request.path.startswith("/api/"):
+            return response(None, "OK", "CORS preflight.")
+        return None
+
+    @application.get("/api/health")
+    def health():
+        return response({"status": "ok"}, "HEALTHY", "Service is healthy.")
+
+    @application.get("/api/offers")
+    def offers():
+        return response(
+            list_offers(database(), request.args),
+            "OK",
+            "Offers retrieved.",
+        )
+
+    @application.get("/api/requests")
+    def requests_list():
+        db = database()
+        require_contributor(db, request.headers.get("Authorization"))
+        return response(
+            list_requests(db, request.args),
+            "OK",
+            "Requests retrieved.",
+        )
+
+    @application.post("/api/offers/batch")
+    def offers_batch():
+        db = database()
+        account = require_contributor(db, request.headers.get("Authorization"))
+        created_count = create_offers(db, account, request.get_json())
+        status = 201 if created_count else 200
+        code = "CREATED" if created_count else "OK"
+        return response(
+            {"created": created_count},
+            code,
+            "Offers processed.",
+            status,
+        )
+
+    @application.post("/api/requests/batch")
+    def requests_batch():
+        db = database()
+        account = require_contributor(db, request.headers.get("Authorization"))
+        created_count = create_requests(db, account, request.get_json())
+        status = 201 if created_count else 200
+        code = "CREATED" if created_count else "OK"
+        return response(
+            {"created": created_count},
+            code,
+            "Requests processed.",
+            status,
+        )
+
+    return application
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    app.run(
+        host="127.0.0.1",
+        port=int(os.environ.get("PORT", "5000")),
+        debug=False,
+    )
