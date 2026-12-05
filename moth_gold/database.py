@@ -1,37 +1,45 @@
-import os
+import httpx
 
-import requests
-
-from .errors import DatabaseConfigurationError, DatabaseRequestError
+from .errors import DatabaseRequestError
+from .supabase_client import execute_read, execute_write, get_supabase
 
 
 class SupabaseRestDatabase:
-    def __init__(self, url, service_role_key):
-        self.base_url = url.rstrip("/") + "/rest/v1"
-        self.service_role_key = service_role_key
+    def __init__(self, client=None):
+        self._client = client
+
+    def _get_client(self):
+        if self._client is not None:
+            return self._client
+        return get_supabase(require_server_key=True)
 
     def _request(self, method, table, params=None, rows=None, prefer=None):
-        headers = {
-            "apikey": self.service_role_key,
-            "Authorization": "Bearer " + self.service_role_key,
-            "Accept": "application/json",
-        }
+        client = self._get_client()
+        postgrest = client.postgrest
+        headers = dict(postgrest.headers)
+        headers["Accept"] = "application/json"
         if rows is not None:
             headers["Content-Type"] = "application/json"
             headers["Prefer"] = prefer or "return=representation"
 
-        try:
-            result = requests.request(
+        url = f"{client.rest_url}/{table}"
+
+        def _send():
+            result = postgrest.session.request(
                 method,
-                self.base_url + "/" + table,
+                url,
                 params=params,
                 json=rows,
                 headers=headers,
-                timeout=(0.25, 0.75),
             )
             result.raise_for_status()
             return result.json() if result.content else []
-        except requests.RequestException as error:
+
+        try:
+            if method == "GET":
+                return execute_read(_send)
+            return execute_write(_send)
+        except httpx.HTTPError as error:
             raise DatabaseRequestError("Supabase REST request failed") from error
         except ValueError as error:
             raise DatabaseRequestError("Supabase REST returned invalid JSON") from error
@@ -50,10 +58,4 @@ class SupabaseRestDatabase:
 
 
 def create_database():
-    url = os.environ.get("SUPABASE_URL", "").strip()
-    service_role_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-    if not url or not service_role_key:
-        raise DatabaseConfigurationError(
-            "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured"
-        )
-    return SupabaseRestDatabase(url, service_role_key)
+    return SupabaseRestDatabase(get_supabase(require_server_key=True))

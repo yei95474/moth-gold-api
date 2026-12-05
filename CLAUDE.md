@@ -32,13 +32,15 @@ python -m pytest
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `SUPABASE_URL` | For database routes | Supabase project URL. |
-| `SUPABASE_SERVICE_ROLE_KEY` | For database routes | Private API key; never expose it to clients. |
+| `SUPABASE_KEY` | For database routes | Private secret / `service_role` API key; never expose it to clients. |
 | `CORS_ORIGINS` | No | Comma-separated explicit HTTP(S) origins. Defaults to local web origins on port 3000. Wildcards and URL paths are rejected. |
 | `SESSION_TOKENS` | For contributor routes | JSON object mapping opaque bearer tokens to account UUIDs; temporary auth stub only. |
 | `PORT` | No | Local development port; defaults to `5000`. |
 
-Database calls have 0.25-second connection and 0.75-second read timeouts and
-are not retried. List pages are capped at 50 items, page offsets are bounded,
+Database calls run over HTTP/1.1 via `moth_gold/supabase_client.py` behind a
+shared concurrency gate of 6 requests at a time, with 0.25-second connection and
+0.75-second read timeouts; dropped reads are retried once and writes are never
+retried. List pages are capped at 50 items, page offsets are bounded,
 batch writes are capped at 50 rows, and JSON request bodies are capped at
 512 KiB to fit within Vercel Hobby's 10-second function limit.
 

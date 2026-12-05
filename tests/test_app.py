@@ -80,14 +80,40 @@ def envelope(response):
     return body
 
 
-def test_health_returns_standard_envelope_without_database(api):
+def test_health_runs_light_query_and_returns_standard_envelope(api):
     client, database = api
 
     result = client.get("/api/health")
 
     assert result.status_code == 200
     assert envelope(result)["data"] == {"status": "ok"}
-    assert database.calls == []
+    assert database.calls == [
+        ("select", "setting", [("select", "uuid"), ("limit", "1")])
+    ]
+
+
+def test_health_returns_503_when_supabase_env_missing(monkeypatch):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_KEY", raising=False)
+    application = create_app()
+    application.config.update(TESTING=True)
+
+    result = application.test_client().get("/api/health")
+
+    assert result.status_code == 503
+    assert envelope(result)["feedback"]["opCode"] == "MG-504"
+
+
+def test_health_returns_503_when_publishable_key_refused(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_KEY", "sb_publishable_example")
+    application = create_app()
+    application.config.update(TESTING=True)
+
+    result = application.test_client().get("/api/health")
+
+    assert result.status_code == 503
+    assert envelope(result)["feedback"]["opCode"] == "MG-504"
 
 
 def test_cors_preflight_uses_standard_envelope(api):

@@ -116,6 +116,7 @@ def create_app(database_factory=None):
 
     @application.get("/api/health")
     def health():
+        database().select("setting", [("select", "uuid"), ("limit", "1")])
         return response({"status": "ok"}, "HEALTHY", "Service is healthy.")
 
     @application.get("/api/offers")
