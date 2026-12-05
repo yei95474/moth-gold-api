@@ -1,5 +1,6 @@
 import logging
 import os
+import hmac
 from urllib.parse import urlparse
 
 from flask import Flask, request
@@ -52,6 +53,13 @@ def create_app(database_factory=None):
         methods=["GET", "POST", "OPTIONS"],
         supports_credentials=False,
     )
+
+    @application.after_request
+    def add_api_proxy_key(result):
+        key = os.environ.get("CODE_NAME_API_PROXY_KEY")
+        if key:
+            result.headers["X-Code-Name-Api-Proxy-Key"] = key
+        return result
 
     @application.errorhandler(ApiError)
     def handle_api_error(error):
@@ -112,6 +120,18 @@ def create_app(database_factory=None):
     def cors_preflight():
         if request.method == "OPTIONS" and request.path.startswith("/api/"):
             return response(None, "OK", "CORS preflight.")
+        return None
+
+    @application.before_request
+    def require_web_proxy():
+        if not request.path.startswith("/api/"):
+            return None
+        expected = os.environ.get("CODE_NAME_WEB_PROXY_KEY")
+        if not expected and not os.environ.get("VERCEL_ENV"):
+            return None
+        supplied = request.headers.get("X-Code-Name-Web-Proxy-Key", "")
+        if not expected or not hmac.compare_digest(supplied, expected):
+            return response(None, "FORBIDDEN", "Web proxy access required.", 403)
         return None
 
     @application.get("/api/health")

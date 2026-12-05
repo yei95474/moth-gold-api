@@ -92,6 +92,31 @@ def test_health_runs_light_query_and_returns_standard_envelope(api):
     ]
 
 
+def test_web_proxy_key_is_open_locally_when_unset(api, monkeypatch):
+    monkeypatch.delenv("CODE_NAME_WEB_PROXY_KEY", raising=False)
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    client, _ = api
+    assert client.get("/api/health").status_code == 200
+
+
+def test_web_proxy_rejects_missing_and_wrong_key_on_vercel(api, monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("CODE_NAME_WEB_PROXY_KEY", "right")
+    client, _ = api
+    assert client.get("/api/health").status_code == 403
+    assert client.get("/api/health", headers={"X-Code-Name-Web-Proxy-Key": "wrong"}).status_code == 403
+
+
+def test_web_proxy_accepts_right_key_and_adds_api_key(api, monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("CODE_NAME_WEB_PROXY_KEY", "right")
+    monkeypatch.setenv("CODE_NAME_API_PROXY_KEY", "api-right")
+    client, _ = api
+    result = client.get("/api/health", headers={"X-Code-Name-Web-Proxy-Key": "right"})
+    assert result.status_code == 200
+    assert result.headers["X-Code-Name-Api-Proxy-Key"] == "api-right"
+
+
 def test_health_returns_503_when_supabase_env_missing(monkeypatch):
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_KEY", raising=False)
