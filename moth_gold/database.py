@@ -56,6 +56,15 @@ class SupabaseRestDatabase:
             prefer="resolution=ignore-duplicates,return=representation",
         )
 
+    def upsert_rows(self, table, rows):
+        return self._request(
+            "POST",
+            table,
+            params={"on_conflict": "uuid"},
+            rows=rows,
+            prefer="resolution=merge-duplicates,return=representation",
+        )
+
 
 def create_database():
     return SupabaseRestDatabase(get_supabase(require_server_key=True))

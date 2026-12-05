@@ -64,3 +64,16 @@ def require_contributor(database, authorization_header):
     ):
         raise ApiError(403, "FORBIDDEN", "Contributor access is required.")
     return account
+
+
+def require_staff(database, authorization_header, *roles):
+    account_uuid = _session_account_uuid(authorization_header or "")
+    rows = database.select("account", [
+        ("select", "uuid,account_role,account_status,eligibility,pilot_area_uuid"),
+        ("uuid", "eq." + account_uuid), ("archived_at", "is.null"), ("limit", "1"),
+    ])
+    if not rows or rows[0].get("account_status") != "active":
+        raise ApiError(401, "UNAUTHORIZED", "The bearer token is not recognized.")
+    if rows[0].get("account_role") not in roles:
+        raise ApiError(403, "FORBIDDEN", "Staff access is required.")
+    return rows[0]

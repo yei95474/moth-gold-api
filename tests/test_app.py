@@ -60,6 +60,15 @@ class FakeDatabase:
         self.rows[table].extend(inserted)
         return inserted
 
+    def upsert_rows(self, table, rows):
+        for row in rows:
+            existing = next((item for item in self.rows[table] if item["uuid"] == row["uuid"]), None)
+            if existing:
+                existing.update(row)
+            else:
+                self.rows[table].append(dict(row))
+        return rows
+
 
 @pytest.fixture
 def api(monkeypatch):
@@ -90,6 +99,54 @@ def test_health_runs_light_query_and_returns_standard_envelope(api):
     assert database.calls == [
         ("select", "setting", [("select", "uuid"), ("limit", "1")])
     ]
+
+
+def test_sync_pull_is_authenticated_and_paged(api):
+    client, database = api
+    database.rows["offer"] = [
+        {"uuid": str(uuid4()), "owner_uuid": ACCOUNT_UUID, "status": "active",
+         "updated_at": "2026-01-01T00:00:00+00:00"}
+    ]
+    result = client.get("/api/sync/offer?page=1&pageSize=1", headers={"Authorization": "Bearer test-token"})
+    assert result.status_code == 200
+    assert envelope(result)["data"]["pageSize"] == 1
+
+
+def test_sync_push_rejects_unknown_columns_and_reports_orphans(api):
+    client, database = api
+    database.rows["photo"] = []
+    row_uuid = str(uuid4())
+    result = client.post(
+        "/api/sync/photo",
+        json={"items": [{"uuid": row_uuid, "offer_uuid": str(uuid4()), "storage_path": "x", "unknown": True}]},
+        headers={"Authorization": "Bearer test-token"},
+    )
+    assert result.status_code == 400
+    result = client.post(
+        "/api/sync/photo",
+        json={"items": [{"uuid": row_uuid, "offer_uuid": str(uuid4()), "storage_path": "x"}]},
+        headers={"Authorization": "Bearer test-token"},
+    )
+    assert result.status_code == 200
+    assert envelope(result)["data"]["orphans"]
+    assert database.rows["photo"] == []
+
+
+def test_sync_push_is_idempotent_and_older_write_returns_stored_row(api):
+    client, database = api
+    row_uuid = str(uuid4())
+    headers = {"Authorization": "Bearer test-token"}
+    current = {"uuid": row_uuid, "owner_uuid": ACCOUNT_UUID, "category_uuid": CATEGORY_UUID,
+               "pilot_area_uuid": PILOT_AREA_UUID, "kind": "good,",
+               "title": "Current", "description": "Current", "status": "active",
+               "expires_at": "2027-01-01T00:00:00+00:00", "updated_at": "2026-02-01T00:00:00+00:00"}
+    first = client.post("/api/sync/offer", json={"items": [current]}, headers=headers)
+    assert first.status_code == 200
+    older = {**current, "title": "Older", "updated_at": "2026-01-01T00:00:00+00:00"}
+    second = client.post("/api/sync/offer", json={"items": [older]}, headers=headers)
+    assert second.status_code == 200
+    assert envelope(second)["data"]["older"][0]["title"] == "Current"
+    assert len(database.rows["offer"]) == 1
 
 
 def test_web_proxy_key_is_open_locally_when_unset(api, monkeypatch):

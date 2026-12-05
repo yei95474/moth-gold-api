@@ -7,7 +7,7 @@ from flask import Flask, request
 from flask_cors import CORS
 from werkzeug.exceptions import HTTPException
 
-from moth_gold.auth import require_contributor
+from moth_gold.auth import require_contributor, require_staff
 from moth_gold.database import create_database
 from moth_gold.errors import (
     ApiError,
@@ -16,6 +16,8 @@ from moth_gold.errors import (
 )
 from moth_gold.listings import create_offers, create_requests, list_offers, list_requests
 from moth_gold.responses import response
+from moth_gold.sync import pull as sync_pull, push as sync_push
+from moth_gold.table_registry import TABLES
 
 
 def _cors_origins():
@@ -115,6 +117,50 @@ def create_app(database_factory=None):
 
     def database():
         return application.extensions["database_factory"]()
+
+    def signed_account():
+        return require_contributor(database(), request.headers.get("Authorization"))
+
+    @application.get("/api/sync/<table_name>")
+    def sync_table_pull(table_name):
+        try:
+            page = int(request.args.get("page", "1"))
+            page_size = int(request.args.get("pageSize", "50"))
+        except ValueError as error:
+            raise ApiError(400, "INVALID_REQUEST", "page and pageSize must be whole numbers.") from error
+        return response(
+            sync_pull(
+                database(),
+                table_name,
+                signed_account(),
+                request.args.get("since"),
+                page,
+                page_size,
+            ),
+            "SYNC_OK",
+            "Sync rows retrieved.",
+        )
+
+    @application.post("/api/sync/<table_name>")
+    def sync_table_push(table_name):
+        result = sync_push(database(), table_name, signed_account(), request.get_json())
+        return response(
+            result,
+            "SYNC_PARTIAL" if result["orphans"] else "SYNC_OK",
+            "Sync rows processed.",
+        )
+
+    @application.get("/api/sync/full")
+    def full_sync():
+        account = require_staff(
+            database(),
+            request.headers.get("Authorization"),
+            "system_administrator",
+        )
+        pages = {}
+        for table_name in TABLES:
+            pages[table_name] = sync_pull(database(), table_name, account, request.args.get("since"))
+        return response(pages, "SYNC_OK", "Full sync retrieved.")
 
     @application.before_request
     def cors_preflight():
