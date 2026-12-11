@@ -1,0 +1,26 @@
+from types import SimpleNamespace
+
+import httpx
+
+from moth_gold.database import SupabaseRestDatabase
+
+
+def test_count_requests_exact_total_for_the_scoped_query():
+    def request_count(request):
+        assert request.method == "HEAD"
+        assert request.headers["Prefer"] == "count=exact"
+        assert request.url.params["owner_uuid"] == "eq.owner"
+        assert request.url.params["updated_at"] == "gt.2026-01-01T00:00:00+00:00"
+        assert "offset" not in request.url.params
+        return httpx.Response(200, headers={"Content-Range": "0-0/12"})
+
+    with httpx.Client(transport=httpx.MockTransport(request_count)) as session:
+        client = SimpleNamespace(
+            rest_url="https://example.test/rest/v1",
+            postgrest=SimpleNamespace(headers={}, session=session),
+        )
+        assert SupabaseRestDatabase(client).count("offer", [
+            ("select", "uuid"),
+            ("owner_uuid", "eq.owner"),
+            ("updated_at", "gt.2026-01-01T00:00:00+00:00"),
+        ]) == 12
