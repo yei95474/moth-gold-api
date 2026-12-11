@@ -1,3 +1,5 @@
+import re
+
 import httpx
 
 from .errors import DatabaseRequestError
@@ -39,6 +41,15 @@ class SupabaseRestDatabase:
             if method == "GET":
                 return execute_read(_send)
             return execute_write(_send)
+        except httpx.HTTPStatusError as error:
+            response = error.response
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            code = payload.get("code") if isinstance(payload, dict) else None
+            safe_code = code if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", code) else "unknown"
+            raise DatabaseRequestError(f"Supabase REST returned HTTP {response.status_code} ({safe_code})") from error
         except httpx.HTTPError as error:
             raise DatabaseRequestError("Supabase REST request failed") from error
         except ValueError as error:
