@@ -61,8 +61,12 @@ def _visible(name, row, account):
     ))
 
 
+def _public_row(table, row):
+    return {column: value for column, value in row.items() if column in table["columns"]}
+
+
 def pull(database, name, account, since=None, page=1, page_size=50):
-    _table(name)
+    table = _table(name)
     if page < 1 or page_size < 1 or page_size > MAX_SYNC_ROWS:
         raise ApiError(400, "INVALID_REQUEST", "Invalid sync page or page size.")
     params = [
@@ -73,7 +77,7 @@ def pull(database, name, account, since=None, page=1, page_size=50):
         _time(since, "since")
         params.append(("updated_at", "gt." + since))
     rows = database.select(name, params)
-    visible = [row for row in rows if _visible(name, row, account)]
+    visible = [_public_row(table, row) for row in rows if _visible(name, row, account)]
     return {
         "table": name, "items": visible, "page": page,
         "pageSize": page_size, "hasMore": len(rows) == page_size,
@@ -112,6 +116,13 @@ def push(database, name, account, body):
     current = {row["uuid"]: row for row in current_rows}
     accepted, older, orphans = [], [], []
     for item, row_uuid in zip(items, uuids):
+        unexpected = set(item) - table["columns"] - {"id"}
+        if unexpected:
+            raise ApiError(400, "INVALID_REQUEST", "The sync item contains a disallowed column.")
+        missing = _missing_parents(database, name, item)
+        if missing:
+            orphans.append({"uuid": row_uuid, "missingParents": missing})
+            continue
         write_policy = TABLES[name]["write"]
         if write_policy not in {"self", "guest"} and not _visible(name, item, account):
             raise ApiError(403, "FORBIDDEN", "You cannot write this table.")
@@ -122,17 +133,10 @@ def push(database, name, account, body):
             )
             if any(item.get(field) and item.get(field) != account["uuid"] for field in owner_fields):
                 raise ApiError(403, "FORBIDDEN", "You can only write your own rows.")
-        unexpected = set(item) - table["columns"] - {"id"}
-        if unexpected:
-            raise ApiError(400, "INVALID_REQUEST", "The sync item contains a disallowed column.")
-        missing = _missing_parents(database, name, item)
-        if missing:
-            orphans.append({"uuid": row_uuid, "missingParents": missing})
-            continue
         incoming = _time(item.get("updated_at") or datetime.now(timezone.utc).isoformat())
         stored = current.get(row_uuid)
         if stored and incoming <= _time(stored["updated_at"]):
-            older.append(stored)
+            older.append(_public_row(table, stored))
             continue
         clean = {key: value for key, value in item.items() if key in table["columns"]}
         clean["uuid"] = row_uuid
@@ -141,4 +145,9 @@ def push(database, name, account, body):
         accepted.append(clean)
     if accepted:
         database.upsert_rows(name, accepted)
-    return {"table": name, "accepted": accepted, "older": older, "orphans": orphans}
+    return {
+        "table": name,
+        "accepted": [_public_row(table, row) for row in accepted],
+        "older": older,
+        "orphans": orphans,
+    }

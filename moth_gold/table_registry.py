@@ -26,11 +26,11 @@ TABLES = {
     "conversation": _table(["offer_uuid", "owner_uuid", "participant_uuid", "status", "last_message_at", "closed_at"], ("offer", "account"), read="participant", write="participant"),
     "message": _table(["conversation_uuid", "body", "read_at", "edited_at"], ("conversation",), read="participant", write="participant"),
     "exchange": _table(["conversation_uuid", "offer_uuid", "offer_kind", "status", "opened_at", "completed_at", "cancelled_at", "cancel_reason"], ("conversation", "offer"), read="participant", write="participant"),
-    "exchange_confirmation": _table(["exchange_uuid", "account_uuid", "confirmed_at"], ("exchange", "account"), read="participant", write="participant"),
-    "review": _table(["exchange_uuid", "reviewer_uuid", "reviewee_uuid", "rating", "body", "published_at"], ("exchange", "account"), read="contributor", write="participant"),
-    "report": _table(["reporter_uuid", "target_type", "target_uuid", "reason", "status", "assigned_to", "resolved_at", "resolution_note"], ("account",), read="reporter_or_moderator", write="contributor"),
-    "moderation_action": _table(["target_type", "target_uuid", "action", "reason", "moderator_uuid", "created_at"], ("account",), read="moderator", write="moderator"),
-    "account_block": _table(["blocker_uuid", "blocked_uuid", "created_at", "revoked_at"], ("account",), read="self", write="self"),
+    "exchange_confirmation": _table(["exchange_uuid", "participant_uuid", "confirmed_at"], ("exchange", "account"), read="participant", write="participant"),
+    "review": _table(["exchange_uuid", "reviewer_uuid", "subject_uuid", "rating", "body", "published_at"], ("exchange", "account"), read="contributor", write="participant"),
+    "report": _table(["reporter_uuid", "target_type", "target_uuid", "reason_code", "details", "status", "assigned_to", "resolved_by", "resolved_at", "resolution_note"], ("account",), read="reporter_or_moderator", write="contributor"),
+    "moderation_action": _table(["report_uuid", "target_type", "target_uuid", "action_type", "reason", "note", "moderator_uuid", "action_at"], ("account",), read="moderator", write="moderator"),
+    "account_block": _table(["blocker_uuid", "blocked_uuid", "reason", "blocked_at"], ("account",), read="self", write="self"),
 }
 
 

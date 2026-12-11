@@ -160,14 +160,17 @@ def test_web_proxy_rejects_missing_and_wrong_key_on_vercel(api, monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "production")
     monkeypatch.setenv("CODE_NAME_WEB_PROXY_KEY", "right")
     client, _ = api
-    assert client.get("/api/health").status_code == 403
-    assert client.get("/api/health", headers={"X-Code-Name-Web-Proxy-Key": "wrong"}).status_code == 403
+    monkeypatch.setenv("CODE_NAME_API_PROXY_KEY", "api-right")
+    for headers in ({}, {"X-Code-Name-Web-Proxy-Key": "wrong"}):
+        result = client.get("/api/health", headers=headers)
+        assert result.status_code == 403
+        assert "X-Code-Name-Api-Proxy-Key" not in result.headers
 
 
 def test_web_proxy_accepts_right_key_and_adds_api_key(api, monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "production")
-    monkeypatch.setenv("CODE_NAME_WEB_PROXY_KEY", "right")
-    monkeypatch.setenv("CODE_NAME_API_PROXY_KEY", "api-right")
+    monkeypatch.setenv("MOTH_GOLD_WEB_PROXY_KEY", "right")
+    monkeypatch.setenv("MOTH_GOLD_API_PROXY_KEY", "api-right")
     client, _ = api
     result = client.get("/api/health", headers={"X-Code-Name-Web-Proxy-Key": "right"})
     assert result.status_code == 200

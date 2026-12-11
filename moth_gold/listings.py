@@ -261,11 +261,11 @@ def _valid_filter_uuid(value, name):
     return _uuid(value, name)
 
 
-def _read_page(database, table, columns, status_column, args):
+def _read_page(database, table, columns, active_status, args):
     page, page_size, offset = _page_args(args)
     params = [
         ("select", columns),
-        (status_column, "eq.active" if status_column == "status" else "eq.open"),
+        ("status", "eq." + active_status),
         ("archived_at", "is.null"),
         ("expires_at", "gt." + datetime.now(timezone.utc).isoformat()),
         ("order", "created_at.desc,uuid.asc"),
@@ -345,8 +345,8 @@ def _read_page(database, table, columns, status_column, args):
 
 
 def list_offers(database, args):
-    return _read_page(database, "offer", OFFER_COLUMNS, "status", args)
+    return _read_page(database, "offer", OFFER_COLUMNS, "active", args)
 
 
 def list_requests(database, args):
-    return _read_page(database, "request", REQUEST_COLUMNS, "status", args)
+    return _read_page(database, "request", REQUEST_COLUMNS, "open", args)

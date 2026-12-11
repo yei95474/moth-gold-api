@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import threading
+from types import SimpleNamespace
 
 import httpx
 from dotenv import load_dotenv
@@ -74,6 +75,16 @@ def get_supabase(require_server_key=False):
         client = _CLIENT_CACHE.get(cache_key)
         if client is None:
             timeout = httpx.Timeout(timeout=0.75, connect=0.25)
+            if key.startswith(("sb_secret_", "sb_publishable_")):
+                rest_url = url.rstrip("/") + "/rest/v1"
+                headers = {"apikey": key}
+                session = httpx.Client(http2=False, base_url=rest_url, headers=headers, timeout=timeout)
+                client = SimpleNamespace(
+                    rest_url=rest_url,
+                    postgrest=SimpleNamespace(headers=headers, session=session),
+                )
+                _CLIENT_CACHE[cache_key] = client
+                return client
             options = ClientOptions(postgrest_client_timeout=timeout)
             client = create_client(url, key, options=options)
             old_session = client.postgrest.session

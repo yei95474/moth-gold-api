@@ -112,3 +112,14 @@ def test_database_retries_dropped_read_once_and_never_retries_write():
     with pytest.raises(DatabaseRequestError):
         db.insert_once("offer", [{"uuid": "11111111-1111-1111-1111-111111111111"}])
     assert attempts["POST"] == 1
+
+
+
+def test_secret_key_uses_the_rest_gateway_without_a_bearer_header(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_KEY", "sb_secret_test")
+    client = supabase_client.get_supabase(require_server_key=True)
+
+    assert client is supabase_client.get_supabase(require_server_key=True)
+    assert client.rest_url == "https://example.supabase.co/rest/v1"
+    assert client.postgrest.headers == {"apikey": "sb_secret_test"}
