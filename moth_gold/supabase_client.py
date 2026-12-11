@@ -3,6 +3,7 @@ import json
 import os
 import threading
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -66,6 +67,10 @@ def get_supabase(require_server_key=False):
         raise DatabaseConfigurationError("SUPABASE_URL is missing.")
     if not key:
         raise DatabaseConfigurationError("SUPABASE_KEY is missing.")
+
+    parsed_url = urlsplit(url)
+    if parsed_url.hostname in {"supabase.com", "www.supabase.com"} or parsed_url.path.startswith("/dashboard/"):
+        raise DatabaseConfigurationError("SUPABASE_URL must be the project API URL.")
 
     if require_server_key and not _is_server_key(key):
         raise DatabaseConfigurationError("SUPABASE_KEY must be a server service_role key.")
