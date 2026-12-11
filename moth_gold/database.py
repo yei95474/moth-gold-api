@@ -15,14 +15,15 @@ class SupabaseRestDatabase:
             return self._client
         return get_supabase(require_server_key=True)
 
-    def _request(self, method, table, params=None, rows=None, prefer=None):
+    def _request(self, method, table, params=None, rows=None, prefer=None, count=False):
         client = self._get_client()
         postgrest = client.postgrest
         headers = dict(postgrest.headers)
         headers["Accept"] = "application/json"
         if rows is not None:
             headers["Content-Type"] = "application/json"
-            headers["Prefer"] = prefer or "return=representation"
+        if prefer:
+            headers["Prefer"] = prefer
 
         url = f"{client.rest_url}/{table}"
 
@@ -35,10 +36,12 @@ class SupabaseRestDatabase:
                 headers=headers,
             )
             result.raise_for_status()
+            if count:
+                return int(result.headers.get("Content-Range", "").rsplit("/", 1)[-1])
             return result.json() if result.content else []
 
         try:
-            if method == "GET":
+            if method in {"GET", "HEAD"}:
                 return execute_read(_send)
             return execute_write(_send)
         except httpx.HTTPStatusError as error:
@@ -57,6 +60,9 @@ class SupabaseRestDatabase:
 
     def select(self, table, params):
         return self._request("GET", table, params=params)
+
+    def count(self, table, params):
+        return self._request("HEAD", table, params=params, prefer="count=exact", count=True)
 
     def insert_once(self, table, rows):
         return self._request(

@@ -53,6 +53,10 @@ class FakeDatabase:
         self.calls.append(("select", table, params))
         return list(self.tables.get(table, self.rows.get(table, [])))
 
+    def count(self, table, params):
+        self.calls.append(("count", table, params))
+        return len(self.tables.get(table, self.rows.get(table, [])))
+
     def insert_once(self, table, rows):
         self.calls.append(("insert_once", table, rows))
         known = {row["uuid"] for row in self.rows[table]}
@@ -101,6 +105,26 @@ def test_health_runs_light_query_and_returns_standard_envelope(api):
     ]
 
 
+def test_public_policy_uses_effective_published_records(api):
+    client, database = api
+    database.tables["policy"] = [{"uuid": TERMS_UUID, "policy_type": "terms", "body": "Public terms"}]
+    result = client.get("/api/policies/terms")
+    assert result.status_code == 200
+    assert envelope(result)["data"]["body"] == "Public terms"
+    method, table, query = database.calls[0]
+    assert (method, table) == ("select", "policy")
+    assert ("policy_type", "eq.terms") in query
+    assert ("archived_at", "is.null") in query
+    assert any(key == "published_at" and value.startswith("lte.") for key, value in query)
+    assert any(key == "or" and "effective_at.lte." in value for key, value in query)
+
+
+def test_public_policy_does_not_query_an_unknown_type(api):
+    client, database = api
+    assert client.get("/api/policies/draft").status_code == 404
+    assert database.calls == []
+
+
 def test_sync_pull_is_authenticated_and_paged(api):
     client, database = api
     database.rows["offer"] = [
@@ -110,6 +134,32 @@ def test_sync_pull_is_authenticated_and_paged(api):
     result = client.get("/api/sync/offer?page=1&pageSize=1", headers={"Authorization": "Bearer test-token"})
     assert result.status_code == 200
     assert envelope(result)["data"]["pageSize"] == 1
+    assert envelope(result)["data"]["total"] == 1
+    scope = ("owner_uuid", "eq." + ACCOUNT_UUID)
+    assert all(scope in params for _, table, params in database.calls if table == "offer")
+
+
+def test_sync_pull_requires_bearer_and_scope(api):
+    client, database = api
+    assert client.get("/api/sync/offer").status_code == 401
+    assert database.calls == []
+    headers = {"Authorization": "Bearer test-token"}
+    assert client.get("/api/sync/message", headers=headers).status_code == 403
+    assert client.get("/api/sync/offer?since=2026-01-01", headers=headers).status_code == 400
+    assert all(table == "account" for _, table, _ in database.calls)
+
+
+def test_sync_push_does_not_disclose_or_overwrite_another_owners_row(api):
+    client, database = api
+    stored = {"uuid": str(uuid4()), "owner_uuid": str(uuid4()), "title": "Private",
+              "updated_at": "2026-02-01T00:00:00+00:00"}
+    database.rows["offer"] = [stored]
+    result = client.post("/api/sync/offer", json={"items": [{
+        "uuid": stored["uuid"], "updated_at": "2026-01-01T00:00:00+00:00",
+    }]}, headers={"Authorization": "Bearer test-token"})
+    assert result.status_code == 403
+    assert envelope(result)["data"] is None
+    assert database.rows["offer"] == [stored]
 
 
 def test_sync_push_rejects_unknown_columns_and_reports_orphans(api):

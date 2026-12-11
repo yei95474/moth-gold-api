@@ -5,6 +5,20 @@ from .errors import ApiError
 from .table_registry import TABLES, get_table
 
 MAX_SYNC_ROWS = 100
+MAX_SYNC_OFFSET = 5000
+
+# These predicates use columns on the row itself. Tables that require participant
+# or delegated access need their own policy before they can be paged safely.
+_OWNER_COLUMNS = {
+    "account": "uuid",
+    "account_block": "blocker_uuid",
+    "account_deletion_request": "account_uuid",
+    "consent": "account_uuid",
+    "offer": "owner_uuid",
+    "policy_acceptance": "account_uuid",
+    "request": "owner_uuid",
+    "request_reply": "responder_uuid",
+}
 
 
 def _uuid(value, field="uuid"):
@@ -18,7 +32,10 @@ def _time(value, field="updated_at"):
     if not isinstance(value, str):
         raise ApiError(400, "INVALID_REQUEST", f"{field} must be an ISO timestamp.")
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("Timezone is required")
+        return parsed.astimezone(timezone.utc)
     except ValueError as error:
         raise ApiError(400, "INVALID_REQUEST", f"{field} must be an ISO timestamp.") from error
 
@@ -67,20 +84,28 @@ def _public_row(table, row):
 
 def pull(database, name, account, since=None, page=1, page_size=50):
     table = _table(name)
-    if page < 1 or page_size < 1 or page_size > MAX_SYNC_ROWS:
+    offset = (page - 1) * page_size
+    if page < 1 or page_size < 1 or page_size > MAX_SYNC_ROWS or offset > MAX_SYNC_OFFSET:
         raise ApiError(400, "INVALID_REQUEST", "Invalid sync page or page size.")
-    params = [
-        ("select", "*"), ("order", "updated_at.asc,uuid.asc"),
-        ("limit", str(page_size)), ("offset", str((page - 1) * page_size)),
-    ]
-    if since:
-        _time(since, "since")
-        params.append(("updated_at", "gt." + since))
-    rows = database.select(name, params)
-    visible = [_public_row(table, row) for row in rows if _visible(name, row, account)]
+    owner_column = _OWNER_COLUMNS.get(name)
+    if _role(account, "system_administrator") and table["read"] in {"administrator", "system_administrator"}:
+        filters = []
+    elif owner_column and _role(account, "contributor"):
+        filters = [(owner_column, "eq." + _uuid(account.get("uuid"), "account uuid"))]
+    else:
+        raise ApiError(403, "FORBIDDEN", "This table has no contributor sync scope.")
+    if since is not None:
+        filters.append(("updated_at", "gt." + _time(since, "since").isoformat()))
+    total = database.count(name, [("select", "uuid"), *filters])
+    rows = database.select(name, [
+        ("select", ",".join(sorted(table["columns"]))),
+        *filters,
+        ("order", "updated_at.asc,uuid.asc"),
+        ("limit", str(page_size)), ("offset", str(offset)),
+    ])
     return {
-        "table": name, "items": visible, "page": page,
-        "pageSize": page_size, "hasMore": len(rows) == page_size,
+        "table": name, "items": [_public_row(table, row) for row in rows], "page": page,
+        "pageSize": page_size, "hasMore": offset + len(rows) < total, "total": total,
     }
 
 
@@ -119,6 +144,10 @@ def push(database, name, account, body):
         unexpected = set(item) - table["columns"] - {"id"}
         if unexpected:
             raise ApiError(400, "INVALID_REQUEST", "The sync item contains a disallowed column.")
+        stored = current.get(row_uuid)
+        owner_column = _OWNER_COLUMNS.get(name)
+        if stored and (not owner_column or stored.get(owner_column) != account["uuid"]):
+            raise ApiError(403, "FORBIDDEN", "You can only write your own rows.")
         missing = _missing_parents(database, name, item)
         if missing:
             orphans.append({"uuid": row_uuid, "missingParents": missing})
@@ -134,7 +163,6 @@ def push(database, name, account, body):
             if any(item.get(field) and item.get(field) != account["uuid"] for field in owner_fields):
                 raise ApiError(403, "FORBIDDEN", "You can only write your own rows.")
         incoming = _time(item.get("updated_at") or datetime.now(timezone.utc).isoformat())
-        stored = current.get(row_uuid)
         if stored and incoming <= _time(stored["updated_at"]):
             older.append(_public_row(table, stored))
             continue

@@ -15,6 +15,7 @@ from moth_gold.errors import (
     DatabaseRequestError,
 )
 from moth_gold.listings import create_offers, create_requests, list_offers, list_requests
+from moth_gold.policies import current_policy
 from moth_gold.responses import response
 from moth_gold.sync import pull as sync_pull, push as sync_push
 from moth_gold.table_registry import TABLES
@@ -58,6 +59,8 @@ def create_app(database_factory=None):
 
     @application.after_request
     def add_api_proxy_key(result):
+        if request.path.startswith("/api/sync/"):
+            result.headers["Cache-Control"] = "private, no-store"
         key = os.environ.get("MOTH_GOLD_API_PROXY_KEY") or os.environ.get("CODE_NAME_API_PROXY_KEY")
         if key and getattr(g, "trusted_web_proxy", False):
             result.headers["X-Code-Name-Api-Proxy-Key"] = key
@@ -159,7 +162,8 @@ def create_app(database_factory=None):
         )
         pages = {}
         for table_name in TABLES:
-            pages[table_name] = sync_pull(database(), table_name, account, request.args.get("since"))
+            if TABLES[table_name]["read"] in {"administrator", "system_administrator"}:
+                pages[table_name] = sync_pull(database(), table_name, account, request.args.get("since"))
         return response(pages, "SYNC_OK", "Full sync retrieved.")
 
     @application.before_request
@@ -193,6 +197,10 @@ def create_app(database_factory=None):
             "OK",
             "Offers retrieved.",
         )
+
+    @application.get("/api/policies/<policy_type>")
+    def public_policy(policy_type):
+        return response(current_policy(database(), policy_type), "OK", "Policy retrieved.")
 
     @application.get("/api/requests")
     def requests_list():
