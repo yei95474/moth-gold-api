@@ -64,14 +64,17 @@ class FakeDatabase:
         self.rows[table].extend(inserted)
         return inserted
 
-    def upsert_rows(self, table, rows):
-        for row in rows:
-            existing = next((item for item in self.rows[table] if item["uuid"] == row["uuid"]), None)
-            if existing:
-                existing.update(row)
-            else:
-                self.rows[table].append(dict(row))
-        return rows
+    def update_owned_listings(self, table, owner_uuid, changes):
+        self.calls.append(("update_owned_listings", table, changes))
+        written = []
+        for change in changes:
+            row = next(row for row in self.rows[table] if row["uuid"] == change["uuid"])
+            assert row["owner_uuid"] == owner_uuid
+            if change["action"] == "close":
+                row["status"] = "closed"
+            row.update({key: value for key, value in change.items() if key != "action"})
+            written.append(row["uuid"])
+        return written
 
 
 @pytest.fixture
@@ -149,54 +152,85 @@ def test_sync_pull_requires_bearer_and_scope(api):
     assert all(table == "account" for _, table, _ in database.calls)
 
 
-def test_sync_push_does_not_disclose_or_overwrite_another_owners_row(api):
+def existing_listing(owner=ACCOUNT_UUID, **fields):
+    return {"uuid": str(uuid4()), "owner_uuid": owner, "title": "Before",
+            "description": "Original", "status": "active",
+            "expires_at": "2027-01-01T00:00:00Z", "updated_at": "2026-02-01T00:00:00Z"} | fields
+
+
+@pytest.mark.parametrize("field", [
+    "owner_uuid", "status", "removed_by", "removed_at", "created_by", "archived_at", "expires_at",
+])
+def test_listing_edit_rejects_server_fields_before_a_write(api, field):
     client, database = api
-    stored = {"uuid": str(uuid4()), "owner_uuid": str(uuid4()), "title": "Private",
-              "updated_at": "2026-02-01T00:00:00+00:00"}
-    database.rows["offer"] = [stored]
+    row = existing_listing()
+    database.rows["offer"] = [row]
     result = client.post("/api/sync/offer", json={"items": [{
-        "uuid": stored["uuid"], "updated_at": "2026-01-01T00:00:00+00:00",
+        "uuid": row["uuid"], "action": "edit", "title": "After",
+        "updated_at": "2026-02-02T00:00:00Z", field: None,
     }]}, headers={"Authorization": "Bearer test-token"})
-    assert result.status_code == 403
-    assert envelope(result)["data"] is None
-    assert database.rows["offer"] == [stored]
-
-
-def test_sync_push_rejects_unknown_columns_and_reports_orphans(api):
-    client, database = api
-    database.rows["photo"] = []
-    row_uuid = str(uuid4())
-    result = client.post(
-        "/api/sync/photo",
-        json={"items": [{"uuid": row_uuid, "offer_uuid": str(uuid4()), "storage_path": "x", "unknown": True}]},
-        headers={"Authorization": "Bearer test-token"},
-    )
     assert result.status_code == 400
-    result = client.post(
-        "/api/sync/photo",
-        json={"items": [{"uuid": row_uuid, "offer_uuid": str(uuid4()), "storage_path": "x"}]},
-        headers={"Authorization": "Bearer test-token"},
-    )
-    assert result.status_code == 200
-    assert envelope(result)["data"]["orphans"]
-    assert database.rows["photo"] == []
+    assert row["title"] == "Before"
+    assert [table for _, table, _ in database.calls] == ["account"]
 
 
-def test_sync_push_is_idempotent_and_older_write_returns_stored_row(api):
+def test_owner_edit_replays_and_preserves_omitted_fields(api):
     client, database = api
-    row_uuid = str(uuid4())
+    row = existing_listing()
+    database.rows["offer"] = [row]
+    change = {"uuid": row["uuid"], "action": "edit", "title": "After", "updated_at": "2026-02-02T00:00:00Z"}
     headers = {"Authorization": "Bearer test-token"}
-    current = {"uuid": row_uuid, "owner_uuid": ACCOUNT_UUID, "category_uuid": CATEGORY_UUID,
-               "pilot_area_uuid": PILOT_AREA_UUID, "kind": "good,",
-               "title": "Current", "description": "Current", "status": "active",
-               "expires_at": "2027-01-01T00:00:00+00:00", "updated_at": "2026-02-01T00:00:00+00:00"}
-    first = client.post("/api/sync/offer", json={"items": [current]}, headers=headers)
-    assert first.status_code == 200
-    older = {**current, "title": "Older", "updated_at": "2026-01-01T00:00:00+00:00"}
-    second = client.post("/api/sync/offer", json={"items": [older]}, headers=headers)
-    assert second.status_code == 200
-    assert envelope(second)["data"]["older"][0]["title"] == "Current"
-    assert len(database.rows["offer"]) == 1
+    first = client.post("/api/sync/offer", json={"items": [change]}, headers=headers)
+    repeat = client.post("/api/sync/offer", json={"items": [change]}, headers=headers)
+    assert first.status_code == repeat.status_code == 200
+    assert envelope(first)["data"]["accepted"][0]["title"] == "After"
+    assert envelope(repeat)["data"]["older"][0]["description"] == "Original"
+    assert len([call for call in database.calls if call[0] == "update_owned_listings"]) == 1
+
+
+def test_scope_denies_foreign_missing_and_unsupported_table(api):
+    client, database = api
+    foreign = existing_listing(str(uuid4()))
+    database.rows["offer"] = [foreign]
+    headers = {"Authorization": "Bearer test-token"}
+    for table, uuid in (("offer", foreign["uuid"]), ("offer", str(uuid4())), ("account", ACCOUNT_UUID)):
+        response = client.post(f"/api/sync/{table}", json={"items": [{
+            "uuid": uuid, "action": "close", "updated_at": "2026-02-02T00:00:00Z",
+        }]}, headers=headers)
+        assert response.status_code == 403
+        assert envelope(response)["data"] is None
+    assert not any(call[0] == "update_owned_listings" for call in database.calls)
+
+
+def test_request_sync_accepts_owner_close_but_not_text_edits(api):
+    client, database = api
+    row = existing_listing(status="open")
+    database.rows["request"] = [row]
+    action = {"uuid": row["uuid"], "updated_at": "2026-02-02T00:00:00Z"}
+    headers = {"Authorization": "Bearer test-token"}
+    edit = client.post("/api/sync/request", json={"items": [
+        {**action, "action": "edit", "title": "After"},
+    ]}, headers=headers)
+    close = client.post("/api/sync/request", json={"items": [
+        {**action, "action": "close"},
+    ]}, headers=headers)
+    assert edit.status_code == 400
+    assert envelope(close)["data"]["accepted"][0]["status"] == "closed"
+
+
+def test_sync_reports_existing_listing_with_missing_parent(api):
+    client, database = api
+    category = str(uuid4())
+    row = existing_listing(category_uuid=category)
+    database.rows["offer"] = [row]
+    response = client.post("/api/sync/offer", json={"items": [{
+        "uuid": row["uuid"], "action": "close", "updated_at": "2026-02-02T00:00:00Z",
+    }]}, headers={"Authorization": "Bearer test-token"})
+    assert response.status_code == 200
+    assert envelope(response)["feedback"]["opCode"] == "MG-601"
+    assert envelope(response)["data"]["orphans"] == [{
+        "uuid": row["uuid"], "missingParents": [{"table": "category", "uuid": category}],
+    }]
 
 
 def test_web_proxy_key_is_open_locally_when_unset(api, monkeypatch):

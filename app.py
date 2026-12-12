@@ -149,7 +149,7 @@ def create_app(database_factory=None):
         result = sync_push(database(), table_name, signed_account(), request.get_json())
         return response(
             result,
-            "SYNC_PARTIAL" if result["orphans"] else "SYNC_OK",
+            "SYNC_PARTIAL" if result["orphans"] or result["conflicts"] else "SYNC_OK",
             "Sync rows processed.",
         )
 

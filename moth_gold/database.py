@@ -73,13 +73,11 @@ class SupabaseRestDatabase:
             prefer="resolution=ignore-duplicates,return=representation",
         )
 
-    def upsert_rows(self, table, rows):
+    def update_owned_listings(self, table, owner_uuid, changes):
         return self._request(
             "POST",
-            table,
-            params={"on_conflict": "uuid"},
-            rows=rows,
-            prefer="resolution=merge-duplicates,return=representation",
+            "rpc/sync_owned_listing_changes",
+            rows={"listing_table": table, "contributor_uuid": owner_uuid, "changes": changes},
         )
 
 
