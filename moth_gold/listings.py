@@ -352,3 +352,24 @@ def list_offers(database, args):
 
 def list_requests(database, args):
     return _read_page(database, "request", REQUEST_COLUMNS, "open", args)
+
+
+def renew_offer(database, actor_uuid, offer_uuid, payload):
+    offer_uuid = _uuid(offer_uuid, "offer UUID")
+    if not isinstance(payload, dict) or payload.keys() != {"expectedExpiry", "available"} or payload["available"] is not True:
+        raise ApiError(400, "INVALID_REQUEST", "Confirm availability and provide the previous expiry.")
+    try:
+        expiry = datetime.fromisoformat(payload["expectedExpiry"])
+        if expiry.utcoffset() is None:
+            raise ValueError("Timezone required")
+    except (TypeError, ValueError) as error:
+        raise ApiError(400, "INVALID_REQUEST", "expectedExpiry must be an ISO timestamp with a timezone.") from error
+    days = _expiry_days(database)
+    try:
+        datetime.now(timezone.utc) + timedelta(days=days)
+    except OverflowError as error:
+        raise ApiError(503, "CONFIGURATION_ERROR", "Listing expiry is not configured.") from error
+    renewed = database.renew_offer(actor_uuid, offer_uuid, expiry.isoformat(), days)
+    if renewed is None:
+        raise ApiError(403, "FORBIDDEN", "Only your current expired offer in an active category can be renewed.")
+    return {"uuid": offer_uuid, "expiresAt": renewed}

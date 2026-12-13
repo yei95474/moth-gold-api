@@ -17,6 +17,7 @@ from moth_gold.errors import (
 from moth_gold.listings import create_offers, create_requests, list_offers, list_requests
 from moth_gold.policies import current_policy
 from moth_gold.listings import _uuid
+from moth_gold.listings import renew_offer
 from moth_gold.responses import response
 from moth_gold.sync import pull as sync_pull, push as sync_push
 from moth_gold.table_registry import TABLES
@@ -240,6 +241,13 @@ def create_app(database_factory=None):
             status,
         )
 
+    @application.post("/api/offers/<offer_uuid>/renew")
+    def offer_renewal(offer_uuid):
+        db = database()
+        account = require_contributor(db, request.headers.get("Authorization"))
+        result = renew_offer(db, account["uuid"], offer_uuid, request.get_json())
+        return response(result, "OK", "Offer renewed.")
+
     @application.post("/api/requests/batch")
     def requests_batch():
         db = database()
@@ -253,6 +261,20 @@ def create_app(database_factory=None):
             "Requests processed.",
             status,
         )
+
+    @application.post("/api/requests/<request_uuid>/replies")
+    def link_offer(request_uuid):
+        db = database()
+        account = require_contributor(db, request.headers.get("Authorization"))
+        body = request.get_json()
+        if not isinstance(body, dict) or body.keys() != {"offerUuid"}:
+            raise ApiError(400, "INVALID_REQUEST", "Provide the UUID of the offer to link.")
+        reply_uuid = db.link_offer(
+            account["uuid"], _uuid(request_uuid, "request UUID"), _uuid(body["offerUuid"], "offer UUID"),
+        )
+        if reply_uuid is None:
+            raise ApiError(403, "FORBIDDEN", "This offer cannot be linked to that request.")
+        return response({"uuid": reply_uuid}, "OK", "Offer linked.")
 
     return application
 

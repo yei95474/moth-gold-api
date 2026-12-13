@@ -439,6 +439,24 @@ def test_batch_requires_bearer_token(api):
     assert database.calls == []
 
 
+def test_reply_uses_verified_actor_and_requires_an_offer_uuid(api, monkeypatch):
+    client, database = api
+    request_uuid, offer_uuid, reply_uuid = (str(uuid4()) for _ in range(3))
+    url = f"/api/requests/{request_uuid}/replies"
+    headers = {"Authorization": "Bearer test-token"}
+
+    def link(actor, requested, offered):
+        assert (actor, requested, offered) == (ACCOUNT_UUID, request_uuid, offer_uuid)
+        return reply_uuid
+
+    monkeypatch.setattr(database, "link_offer", link, raising=False)
+    assert client.post(url, json={"offerUuid": offer_uuid}).status_code == 401
+    assert client.post(url, json={"offerUuid": "invalid"}, headers=headers).status_code == 400
+    assert envelope(client.post(url, json={"offerUuid": offer_uuid}, headers=headers))["data"] == {
+        "uuid": reply_uuid,
+    }
+
+
 def test_non_ascii_bearer_token_is_rejected(api):
     client, database = api
 

@@ -67,9 +67,20 @@ class SupabaseRestDatabase:
     def resolve_google_account(self, subject):
         return self._request("POST", "rpc/resolve_google_account", rows={"google_subject": subject})
 
+    def link_offer(self, actor_uuid, request_uuid, offer_uuid):
+        return self._request("POST", "rpc/link_marketplace_offer", rows={
+            "actor_uuid": actor_uuid, "requested_uuid": request_uuid, "linked_offer_uuid": offer_uuid,
+        })
+
     def accept_policy(self, account_uuid, policy_uuid):
         return self._request("POST", "rpc/accept_marketplace_policy", rows={
             "actor_uuid": account_uuid, "accepted_policy_uuid": policy_uuid,
+        })
+
+    def renew_offer(self, actor_uuid, offer_uuid, expected_expiry, days):
+        return self._request("POST", "rpc/renew_marketplace_offer", rows={
+            "actor_uuid": actor_uuid, "listing_uuid": offer_uuid,
+            "expected_expiry": expected_expiry, "expiry_days": days,
         })
 
     def insert_once(self, table, rows):
