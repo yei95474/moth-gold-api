@@ -519,3 +519,17 @@ def test_database_exception_is_sanitized_for_client(monkeypatch):
     body = envelope(result)
     assert "private database detail" not in body["feedback"]["message"]
     assert body["feedback"]["opCode"] == "MG-500"
+
+
+AUTH = {"Authorization": "Bearer test-token"}
+
+
+@pytest.mark.parametrize("op", ["open", "confirm", "cancel", "read"])
+def test_exchange_and_receipts_bind_participant(api, op):
+    client, db = api
+    paths = {"open": f"conversations/{CATEGORY_UUID}/exchanges", "read": f"messages/{CATEGORY_UUID}/read"}
+    path = "/api/" + paths.get(op, f"exchanges/{CATEGORY_UUID}/{op}")
+    db.act_on_exchange = lambda *args: {"uuid": args[1]} if args[:3] == (ACCOUNT_UUID, CATEGORY_UUID, op) else None
+    db.mark_message_read = lambda actor, msg: "2026-01-01" if (actor, msg) == (ACCOUNT_UUID, CATEGORY_UUID) else None
+    assert client.post(path).status_code == 401
+    assert client.post(path, headers=AUTH, json={"uuid": RULES_UUID}).status_code == 200

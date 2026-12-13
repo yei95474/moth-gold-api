@@ -148,6 +148,39 @@ def create_app(database_factory=None):
             raise ApiError(403, "FORBIDDEN", "A conversation cannot be opened for this offer.")
         return response({"uuid": thread_uuid}, "OK", "Conversation retrieved.")
 
+    @application.post("/api/messages/<message_uuid>/read")
+    def message_read(message_uuid):
+        db = database()
+        actor = require_contributor(db, request.headers.get("Authorization"))
+        read_at = db.mark_message_read(actor["uuid"], _uuid(message_uuid, "message UUID"))
+        if read_at is None:
+            raise ApiError(403, "FORBIDDEN", "Only the recipient can mark this message as read.")
+        return response({"readAt": read_at}, "OK", "Message marked as read.")
+
+    @application.post("/api/conversations/<conversation_uuid>/exchanges")
+    def open_exchange(conversation_uuid):
+        db = database()
+        actor = require_contributor(db, request.headers.get("Authorization"))
+        body = request.get_json()
+        if not isinstance(body, dict) or body.keys() != {"uuid"}:
+            raise ApiError(400, "INVALID_REQUEST", "Provide an exchange UUID.")
+        result = db.act_on_exchange(actor["uuid"], _uuid(conversation_uuid, "conversation UUID"),
+                                    "open", _uuid(body["uuid"], "exchange UUID"))
+        if result is None:
+            raise ApiError(403, "FORBIDDEN", "An exchange cannot be opened for this conversation.")
+        return response(result, "OK", "Exchange recorded.")
+
+    @application.post("/api/exchanges/<exchange_uuid>/<operation>")
+    def update_exchange(exchange_uuid, operation):
+        if operation not in {"confirm", "cancel"}:
+            raise ApiError(404, "NOT_FOUND", "The requested exchange action was not found.")
+        db = database()
+        actor = require_contributor(db, request.headers.get("Authorization"))
+        result = db.act_on_exchange(actor["uuid"], _uuid(exchange_uuid, "exchange UUID"), operation)
+        if result is None:
+            raise ApiError(403, "FORBIDDEN", "This exchange action is not available.")
+        return response(result, "OK", "Exchange updated.")
+
     @application.get("/api/sync/<table_name>")
     def sync_table_pull(table_name):
         try:
