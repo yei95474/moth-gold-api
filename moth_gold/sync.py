@@ -3,7 +3,7 @@ from uuid import UUID
 
 from .errors import ApiError
 from .listings import _text
-from .table_registry import TABLES, get_table
+from .table_registry import COMMANDS, get_table
 
 MAX_SYNC_ROWS = 100
 MAX_SYNC_OFFSET = 5000
@@ -17,6 +17,7 @@ _OWNER_COLUMNS = {
     "consent": "account_uuid",
     "offer": "owner_uuid",
     "policy_acceptance": "account_uuid",
+    "report": "reporter_uuid",
     "request": "owner_uuid",
     "request_reply": "responder_uuid",
 }
@@ -61,11 +62,35 @@ def pull(database, name, account, since=None, page=1, page_size=50):
     offset = (page - 1) * page_size
     if page < 1 or page_size < 1 or page_size > MAX_SYNC_ROWS or offset > MAX_SYNC_OFFSET:
         raise ApiError(400, "INVALID_REQUEST", "Invalid sync page or page size.")
+    if not _role(account, "contributor") or name in {
+        "category", "photo", "policy", "pilot_area", "review", "account", "account_block",
+        "account_deletion_request", "consent", "policy_acceptance", "request_reply",
+    }:
+        changed = _time(since, "since").isoformat() if since is not None else None
+        result = database.pilot_pull(account["uuid"], name, changed, offset, page_size)
+        if result is None:
+            raise ApiError(403, "FORBIDDEN", "No access to this sync scope.")
+        return {
+            **result, "table": name, "page": page, "pageSize": page_size,
+            "hasMore": offset + len(result["items"]) < result["total"],
+        }
     owner_column = _OWNER_COLUMNS.get(name)
-    if _role(account, "system_administrator") and table["read"] in {"administrator", "system_administrator"}:
-        filters = []
-    elif owner_column and _role(account, "contributor"):
+    if name in {"message", "exchange", "exchange_confirmation"} and _role(account, "contributor"):
+        changed_since = _time(since, "since").isoformat() if since is not None else None
+        result = database.pull_exchange_records(account["uuid"], name, changed_since, offset, page_size)
+        if result is None:
+            raise ApiError(403, "FORBIDDEN", "Contributor access is required.")
+        return {
+            **result, "table": name, "page": page, "pageSize": page_size,
+            "items": [{**row, "body": None} if name == "message" and row.get("archived_at") else row
+                      for row in result["items"]],
+            "hasMore": offset + len(result["items"]) < result["total"],
+        }
+    if owner_column and _role(account, "contributor"):
         filters = [(owner_column, "eq." + _uuid(account.get("uuid"), "account uuid"))]
+    elif name == "conversation" and _role(account, "contributor"):
+        account_uuid = _uuid(account.get("uuid"), "account uuid")
+        filters = [("or", f"(owner_uuid.eq.{account_uuid},participant_uuid.eq.{account_uuid})")]
     else:
         raise ApiError(403, "FORBIDDEN", "This table has no contributor sync scope.")
     if since is not None:
@@ -77,6 +102,8 @@ def pull(database, name, account, since=None, page=1, page_size=50):
         ("order", "updated_at.asc,uuid.asc"),
         ("limit", str(page_size)), ("offset", str(offset)),
     ])
+    if name == "report":
+        rows = [{k: v for k, v in row.items() if k not in {"resolution_note", "assigned_to", "resolved_by"}} for row in rows]
     return {
         "table": name, "items": [_public_row(table, row) for row in rows], "page": page,
         "pageSize": page_size, "hasMore": offset + len(rows) < total, "total": total,
@@ -115,6 +142,30 @@ def _listing_changes(name, body):
 
 def push(database, name, account, body):
     table = _table(name)
+    if name in COMMANDS:
+        from .operations import validate
+
+        items = body.get("items") if isinstance(body, dict) else None
+        if not isinstance(items, list) or not 1 <= len(items) <= MAX_SYNC_ROWS:
+            raise ApiError(400, "INVALID_REQUEST", "A sync batch must contain 1 to 100 commands.")
+        seen = set()
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("action"), str) or item["action"] not in COMMANDS[name]:
+                raise ApiError(403, "FORBIDDEN", "Unsupported action for this table.")
+            if set(item) != {"uuid", "target", "action", "updated_at", "data"}:
+                raise ApiError(400, "INVALID_REQUEST", "Invalid command fields.")
+            item["uuid"] = _uuid(item["uuid"])
+            item["target"] = _uuid(item["target"])
+            stamp = _time(item["updated_at"])
+            if item["uuid"] in seen or stamp > datetime.now(timezone.utc) + timedelta(minutes=5):
+                raise ApiError(400, "INVALID_REQUEST", "Duplicate command or future timestamp.")
+            seen.add(item["uuid"])
+            item["updated_at"] = stamp.isoformat()
+            validate(item["action"], item["data"])
+        result = database.push_commands(account["uuid"], name, items)
+        if result is None:
+            raise ApiError(403, "FORBIDDEN", "Batch denied.")
+        return result
     if name not in {"offer", "request"} or not _role(account, "contributor"):
         raise ApiError(403, "FORBIDDEN", "This table does not accept contributor sync writes.")
     changes = _listing_changes(name, body)

@@ -21,7 +21,7 @@ from moth_gold.listings import _uuid
 from moth_gold.listings import renew_offer
 from moth_gold.responses import response
 from moth_gold.reviews import list_member_reviews, submit_review
-from moth_gold.sync import pull as sync_pull, push as sync_push
+from moth_gold.sync import _time, pull as sync_pull, push as sync_push
 from moth_gold.table_registry import TABLES
 from moth_gold.operations import run
 from moth_gold.photos import listing_photo
@@ -202,7 +202,7 @@ def create_app(database_factory=None):
             sync_pull(
                 database(),
                 table_name,
-                signed_account(),
+                require_contributor(database(), request.headers.get("Authorization"), sync=True),
                 request.args.get("since"),
                 page,
                 page_size,
@@ -213,7 +213,8 @@ def create_app(database_factory=None):
 
     @application.post("/api/sync/<table_name>")
     def sync_table_push(table_name):
-        result = sync_push(database(), table_name, signed_account(), request.get_json())
+        account = require_contributor(database(), request.headers.get("Authorization"), sync=True)
+        result = sync_push(database(), table_name, account, request.get_json())
         return response(
             result,
             "SYNC_PARTIAL" if result["orphans"] or result["conflicts"] else "SYNC_OK",
@@ -227,10 +228,22 @@ def create_app(database_factory=None):
             request.headers.get("Authorization"),
             "system_administrator",
         )
-        pages = {}
-        for table_name in TABLES:
-            if TABLES[table_name]["read"] in {"administrator", "system_administrator"}:
-                pages[table_name] = sync_pull(database(), table_name, account, request.args.get("since"))
+        try:
+            page = int(request.args.get("page", "1"))
+            size = int(request.args.get("pageSize", "50"))
+        except ValueError as error:
+            raise ApiError(400, "INVALID_REQUEST", "Invalid page.") from error
+        offset = (page - 1) * size
+        if page < 1 or not 1 <= size <= 100 or offset > 5000:
+            raise ApiError(400, "INVALID_REQUEST", "Invalid page.")
+        since = request.args.get("since")
+        changed = _time(since, "since").isoformat() if since is not None else None
+        pages = database().full_sync(account["uuid"], list(TABLES), changed, offset, size)
+        if pages is None:
+            raise ApiError(403, "FORBIDDEN", "An active system administrator assignment is required.")
+        for name, result in pages.items():
+            result.update(table=name, page=page, pageSize=size,
+                          hasMore=offset + len(result["items"]) < result["total"])
         return response(pages, "SYNC_OK", "Full sync retrieved.")
 
     @application.before_request

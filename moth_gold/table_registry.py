@@ -34,5 +34,20 @@ TABLES = {
 }
 
 
+# Lifecycle commands never accept arbitrary database columns.
+COMMANDS = {
+    "account": {"profile"}, "consent": {"consent"}, "policy": {"publish"},
+    "policy_acceptance": {"accept"}, "pilot_area": {"area"},
+    "staff_role_assignment": {"role"}, "category": {"category"},
+    "setting": {"expiry", "support"}, "backup_run": {"backup"},
+    "account_deletion_request": {"deletion", "process"},
+    "request_reply": {"reply"}, "conversation": {"conversation"},
+    "message": {"send", "read"}, "exchange": {"open", "cancel"},
+    "exchange_confirmation": {"confirm"}, "review": {"review"},
+    "report": {"report", "claim"}, "moderation_action": {"dismiss", "remove", "suspend", "reinstate"},
+    "account_block": {"block", "unblock"},
+}
+
+
 def get_table(name):
     return TABLES.get(name)

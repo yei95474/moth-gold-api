@@ -165,9 +165,73 @@ def test_sync_pull_requires_bearer_and_scope(api):
     assert client.get("/api/sync/offer").status_code == 401
     assert database.calls == []
     headers = {"Authorization": "Bearer test-token"}
-    assert client.get("/api/sync/message", headers=headers).status_code == 403
+    assert client.get("/api/sync/credential", headers=headers).status_code == 403
     assert client.get("/api/sync/offer?since=2026-01-01", headers=headers).status_code == 400
     assert all(table == "account" for _, table, _ in database.calls)
+
+
+@pytest.mark.parametrize("table", ["message", "exchange", "exchange_confirmation"])
+def test_participant_sync_uses_verified_actor_and_paging(api, monkeypatch, table):
+    client, database = api
+
+    def pull(actor, requested_table, since, offset, limit):
+        assert (actor, requested_table, since, offset, limit) == (
+            ACCOUNT_UUID, table, "2026-01-01T00:00:00+00:00", 1, 1,
+        )
+        return {"items": [{"uuid": str(uuid4())}], "total": 3}
+
+    monkeypatch.setattr(database, "pull_exchange_records", pull, raising=False)
+    result = client.get(f"/api/sync/{table}?page=2&pageSize=1&since=2026-01-01T00:00:00Z",
+                        headers={"Authorization": "Bearer test-token"})
+    assert result.status_code == 200
+    data = envelope(result)["data"]
+    assert (data["page"], data["total"], data["hasMore"]) == (2, 3, True)
+
+
+@pytest.mark.parametrize("table,scope", [
+    ("conversation", ("or", f"(owner_uuid.eq.{ACCOUNT_UUID},participant_uuid.eq.{ACCOUNT_UUID})")),
+    ("report", ("reporter_uuid", "eq." + ACCOUNT_UUID)),
+])
+def test_sync_pull_scopes_count_and_rows_to_authorized_account(api, table, scope):
+    client, database = api
+    result = client.get(f"/api/sync/{table}?since=2026-01-01T00:00:00Z", headers={
+        "Authorization": "Bearer test-token",
+    })
+    assert result.status_code == 200
+    queries = [(method, params) for method, name, params in database.calls if name == table]
+    assert {method for method, _ in queries} == {"select", "count"}
+    assert all(scope in params for _, params in queries)
+    assert all(any(key == "updated_at" and value.startswith("gt.") for key, value in params)
+               for _, params in queries)
+
+
+def test_conversation_sync_applies_participant_scope_to_rows_and_count(monkeypatch):
+    other_account = str(uuid4())
+    third_account = str(uuid4())
+    conversations = [
+        {"uuid": str(uuid4()), "owner_uuid": ACCOUNT_UUID, "participant_uuid": other_account},
+        {"uuid": str(uuid4()), "owner_uuid": other_account, "participant_uuid": ACCOUNT_UUID},
+        {"uuid": str(uuid4()), "owner_uuid": other_account, "participant_uuid": third_account},
+    ]
+
+    class ScopedDatabase(FakeDatabase):
+        def select(self, table, params):
+            if table != "conversation":
+                return super().select(table, params)
+            assert ("or", f"(owner_uuid.eq.{ACCOUNT_UUID},participant_uuid.eq.{ACCOUNT_UUID})") in params
+            return [row for row in conversations if ACCOUNT_UUID in (row["owner_uuid"], row["participant_uuid"])]
+
+        def count(self, table, params):
+            return len(self.select(table, params))
+
+    monkeypatch.setenv("SESSION_TOKENS", json.dumps({"test-token": ACCOUNT_UUID}))
+    client = create_app(database_factory=ScopedDatabase).test_client()
+    response = client.get("/api/sync/conversation", headers={"Authorization": "Bearer test-token"})
+
+    assert response.status_code == 200
+    data = envelope(response)["data"]
+    assert data["total"] == 2
+    assert {row["uuid"] for row in data["items"]} == {conversations[0]["uuid"], conversations[1]["uuid"]}
 
 
 def existing_listing(owner=ACCOUNT_UUID, **fields):
@@ -574,6 +638,56 @@ def test_exchange_and_receipts_bind_participant(api, op):
     db.mark_message_read = lambda actor, msg: "2026-01-01" if (actor, msg) == (ACCOUNT_UUID, CATEGORY_UUID) else None
     assert client.post(path).status_code == 401
     assert client.post(path, headers=AUTH, json={"uuid": RULES_UUID}).status_code == 200
+
+
+@pytest.mark.parametrize("name", ["account", "consent", "policy", "policy_acceptance", "pilot_area",
+                                  "category", "account_deletion_request", "photo", "request_reply",
+                                  "review", "account_block"])
+def test_delegated_paging(api, name):
+    client, db = api
+    db.pilot_pull = lambda *args: {"items": [{"uuid": CATEGORY_UUID}], "total": 3} if args == (
+        ACCOUNT_UUID, name, "2026-01-01T00:00:00+00:00", 1, 1) else None
+    result = client.get(f"/api/sync/{name}?page=2&pageSize=1&since=2026-01-01T00:00:00Z", headers=AUTH)
+    assert envelope(result)["data"]["hasMore"]
+
+
+def test_full_snapshot_requires_assignment_and_paginates(api):
+    client, db = api
+    assert client.get("/api/sync/full", headers=AUTH).status_code == 403
+    db.tables["account"][0]["account_role"] = "system_administrator"
+    db.full_sync = lambda *args: None
+    assert client.get("/api/sync/full", headers=AUTH).status_code == 403
+    db.full_sync = lambda actor, names, since, offset, size: {
+        name: {"items": [], "total": 0} for name in names if actor == ACCOUNT_UUID and (offset, size) == (4, 2)}
+    result = client.get("/api/sync/full?page=3&pageSize=2", headers=AUTH)
+    assert len(envelope(result)["data"]) == 23
+    assert client.get("/api/sync/full?pageSize=101", headers=AUTH).status_code == 400
+
+
+def test_conflict_and_equal_tombstone(api):
+    client, db = api
+    row = existing_listing()
+    db.rows["offer"] = [row]
+    db.update_owned_listings = lambda *args: []
+    item = {"uuid": row["uuid"], "action": "close", "updated_at": "2026-02-02T00:00:00Z"}
+    result = client.post("/api/sync/offer", headers=AUTH, json={"items": [item]})
+    assert envelope(result)["data"]["conflicts"] == [row["uuid"]]
+    row["archived_at"] = row["updated_at"] = item["updated_at"]
+    result = client.post("/api/sync/offer", headers=AUTH, json={"items": [item]})
+    assert envelope(result)["data"]["older"][0]["archived_at"] == item["updated_at"]
+
+
+def test_command_boundaries_and_field_injection(api):
+    client, db = api
+    db.push_commands = lambda actor, name, items: {
+        "accepted": items, "conflicts": [], "orphans": [], "older": []}
+    items = [dict(uuid=str(uuid4()), target=RULES_UUID, action="send",
+                  updated_at="2026-01-01T00:00:00Z", data={"body": "hello"}) for _ in range(101)]
+    for length, expected in [(0, 400), (100, 200), (101, 400)]:
+        result = client.post("/api/sync/message", headers=AUTH, json={"items": items[:length]})
+        assert result.status_code == expected
+    items[0]["data"]["created_by"] = ACCOUNT_UUID
+    assert client.post("/api/sync/message", headers=AUTH, json={"items": items[:1]}).status_code == 400
 
 
 def test_photo_invalid_owner_and_missing(api):

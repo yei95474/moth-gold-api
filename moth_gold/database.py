@@ -86,6 +86,23 @@ class SupabaseRestDatabase:
             "actor": actor, "op": op, "target": target, "data": data,
         })
 
+    def push_commands(self, actor, resource, commands):
+        return self._request("POST", "rpc/push_market_commands", rows={
+            "actor_id": actor, "resource_name": resource, "commands": commands,
+        })
+
+    def full_sync(self, actor, resources, since, offset, limit):
+        return self._request("POST", "rpc/pilot_full", rows={
+            "actor": actor, "resources": resources, "changed": since,
+            "skip_rows": offset, "take_rows": limit,
+        })
+
+    def pilot_pull(self, actor, table, since, offset, limit):
+        return self._request("POST", "rpc/pilot_pull", rows={
+            "actor": actor, "resource": table, "changed": since,
+            "skip_rows": offset, "take_rows": limit,
+        })
+
     def select(self, table, params):
         return self._request("GET", table, params=params)
 
@@ -94,6 +111,12 @@ class SupabaseRestDatabase:
 
     def resolve_google_account(self, subject):
         return self._request("POST", "rpc/resolve_google_account", rows={"google_subject": subject})
+
+    def pull_exchange_records(self, actor_uuid, table, since, offset, limit):
+        return self._request("POST", "rpc/pull_exchange_records", rows={
+            "actor_uuid": actor_uuid, "record_table": table, "changed_since": since,
+            "row_offset": offset, "row_limit": limit,
+        })
 
     def link_offer(self, actor_uuid, request_uuid, offer_uuid):
         return self._request("POST", "rpc/link_marketplace_offer", rows={
