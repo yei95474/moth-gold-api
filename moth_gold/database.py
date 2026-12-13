@@ -72,6 +72,17 @@ class SupabaseRestDatabase:
             "actor_uuid": actor_uuid, "requested_uuid": request_uuid, "linked_offer_uuid": offer_uuid,
         })
 
+    def send_message(self, actor_uuid, conversation_uuid, message_uuid, body):
+        return self._request("POST", "rpc/send_marketplace_message", rows={
+            "actor_uuid": actor_uuid, "thread_uuid": conversation_uuid,
+            "message_uuid": message_uuid, "message_body": body,
+        })
+
+    def open_conversation(self, actor_uuid, offer_uuid):
+        return self._request("POST", "rpc/open_marketplace_conversation", rows={
+            "actor_uuid": actor_uuid, "listing_uuid": offer_uuid,
+        })
+
     def accept_policy(self, account_uuid, policy_uuid):
         return self._request("POST", "rpc/accept_marketplace_policy", rows={
             "actor_uuid": account_uuid, "accepted_policy_uuid": policy_uuid,

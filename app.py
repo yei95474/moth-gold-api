@@ -16,6 +16,7 @@ from moth_gold.errors import (
 )
 from moth_gold.listings import create_offers, create_requests, list_offers, list_requests
 from moth_gold.policies import current_policy
+from moth_gold.messaging import send_message
 from moth_gold.listings import _uuid
 from moth_gold.listings import renew_offer
 from moth_gold.responses import response
@@ -130,6 +131,22 @@ def create_app(database_factory=None):
     def contributor_session():
         signed_account()
         return response({"status": "ready"}, "OK", "Contributor session verified.")
+
+    @application.post("/api/conversations/<conversation_uuid>/messages")
+    def conversation_message(conversation_uuid):
+        db = database()
+        actor = require_contributor(db, request.headers.get("Authorization"))
+        result = send_message(db, actor["uuid"], conversation_uuid, request.get_json())
+        return response(result, "OK", "Message recorded.")
+
+    @application.post("/api/offers/<offer_uuid>/conversation")
+    def offer_conversation(offer_uuid):
+        db = database()
+        actor = require_contributor(db, request.headers.get("Authorization"))
+        thread_uuid = db.open_conversation(actor["uuid"], _uuid(offer_uuid, "offer UUID"))
+        if thread_uuid is None:
+            raise ApiError(403, "FORBIDDEN", "A conversation cannot be opened for this offer.")
+        return response({"uuid": thread_uuid}, "OK", "Conversation retrieved.")
 
     @application.get("/api/sync/<table_name>")
     def sync_table_pull(table_name):

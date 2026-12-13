@@ -439,6 +439,31 @@ def test_batch_requires_bearer_token(api):
     assert database.calls == []
 
 
+def test_conversation_actions_use_verified_actor(api, monkeypatch):
+    client, database = api
+    offer, thread, message = (str(uuid4()) for _ in range(3))
+    open_url = f"/api/offers/{offer}/conversation"
+    send_url = f"/api/conversations/{thread}/messages"
+    headers = {"Authorization": "Bearer test-token"}
+
+    def open_thread(actor, offer_uuid):
+        assert (actor, offer_uuid) == (ACCOUNT_UUID, offer)
+        return thread
+
+    def send(actor, conversation_uuid, message_uuid, body):
+        assert (actor, conversation_uuid, message_uuid, body) == (ACCOUNT_UUID, thread, message, "Hello")
+        return message
+
+    monkeypatch.setattr(database, "open_conversation", open_thread, raising=False)
+    monkeypatch.setattr(database, "send_message", send, raising=False)
+    assert client.post(open_url).status_code == 401
+    assert envelope(client.post(open_url, headers=headers))["data"] == {"uuid": thread}
+    assert client.post(send_url, headers=headers, json={"uuid": message, "body": " "}).status_code == 400
+    assert envelope(client.post(send_url, headers=headers, json={"uuid": message, "body": " Hello "}))["data"] == {
+        "uuid": message,
+    }
+
+
 def test_reply_uses_verified_actor_and_requires_an_offer_uuid(api, monkeypatch):
     client, database = api
     request_uuid, offer_uuid, reply_uuid = (str(uuid4()) for _ in range(3))
