@@ -166,7 +166,7 @@ class SupabaseRestDatabase:
         return self._request(
             "POST",
             table,
-            params={"on_conflict": "uuid"},
+            params={"on_conflict": "uuid", "select": "uuid"},
             rows=rows,
             prefer="resolution=ignore-duplicates,return=representation",
         )
