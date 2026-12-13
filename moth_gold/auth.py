@@ -4,9 +4,10 @@ import os
 from uuid import UUID
 
 from .errors import ApiError
+from .google_auth import verified_google_subject
 
 
-def _session_account_uuid(authorization):
+def _session_account_uuid(database, authorization):
     scheme, separator, token = authorization.partition(" ")
     token = token.strip()
     if (
@@ -17,6 +18,15 @@ def _session_account_uuid(authorization):
     ):
         raise ApiError(401, "UNAUTHORIZED", "A valid bearer token is required.")
 
+    if "." in token:
+        subject = verified_google_subject(token)
+        account_uuid = database.resolve_google_account(subject)
+        if account_uuid is None:
+            raise ApiError(403, "FORBIDDEN", "This Google account has not been linked to a marketplace account.")
+        return account_uuid
+
+    if os.environ.get("VERCEL_ENV") == "production":
+        raise ApiError(401, "UNAUTHORIZED", "A valid Google sign-in session is required.")
     try:
         sessions = json.loads(os.environ.get("SESSION_TOKENS", "{}"))
     except json.JSONDecodeError as error:
@@ -40,8 +50,8 @@ def _session_account_uuid(authorization):
         raise ApiError(401, "UNAUTHORIZED", "The bearer token is not recognized.") from error
 
 
-def require_contributor(database, authorization_header):
-    account_uuid = _session_account_uuid(authorization_header or "")
+def require_contributor(database, authorization_header, *, sync=False):
+    account_uuid = _session_account_uuid(database, authorization_header or "")
 
     account_rows = database.select(
         "account",
@@ -58,6 +68,8 @@ def require_contributor(database, authorization_header):
     account = account_rows[0]
     if account.get("account_status") != "active":
         raise ApiError(403, "FORBIDDEN", "This account cannot access marketplace features.")
+    if sync and account.get("account_role") in {"administrator", "moderator", "system_administrator"}:
+        return account
     if (
         account.get("account_role") != "contributor"
         or account.get("eligibility") != "verified"
@@ -67,7 +79,7 @@ def require_contributor(database, authorization_header):
 
 
 def require_staff(database, authorization_header, *roles):
-    account_uuid = _session_account_uuid(authorization_header or "")
+    account_uuid = _session_account_uuid(database, authorization_header or "")
     rows = database.select("account", [
         ("select", "uuid,account_role,account_status,eligibility,pilot_area_uuid"),
         ("uuid", "eq." + account_uuid), ("archived_at", "is.null"), ("limit", "1"),

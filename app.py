@@ -59,7 +59,7 @@ def create_app(database_factory=None):
 
     @application.after_request
     def add_api_proxy_key(result):
-        if request.path.startswith("/api/sync/"):
+        if request.headers.get("Authorization") or request.path.startswith(("/api/sync/", "/api/auth/")):
             result.headers["Cache-Control"] = "private, no-store"
         key = os.environ.get("MOTH_GOLD_API_PROXY_KEY") or os.environ.get("CODE_NAME_API_PROXY_KEY")
         if key and getattr(g, "trusted_web_proxy", False):
@@ -123,6 +123,11 @@ def create_app(database_factory=None):
 
     def signed_account():
         return require_contributor(database(), request.headers.get("Authorization"))
+
+    @application.get("/api/auth/contributor")
+    def contributor_session():
+        signed_account()
+        return response({"status": "ready"}, "OK", "Contributor session verified.")
 
     @application.get("/api/sync/<table_name>")
     def sync_table_pull(table_name):

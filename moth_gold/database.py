@@ -64,6 +64,9 @@ class SupabaseRestDatabase:
     def count(self, table, params):
         return self._request("HEAD", table, params=params, prefer="count=exact", count=True)
 
+    def resolve_google_account(self, subject):
+        return self._request("POST", "rpc/resolve_google_account", rows={"google_subject": subject})
+
     def insert_once(self, table, rows):
         return self._request(
             "POST",
