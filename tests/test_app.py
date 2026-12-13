@@ -538,6 +538,33 @@ def test_database_exception_is_sanitized_for_client(monkeypatch):
 AUTH = {"Authorization": "Bearer test-token"}
 
 
+@pytest.mark.parametrize("operation,body", [
+    ("inbox", None), ("replies", None), ("evidence", None),
+    ("block", {}), ("unblock", {}), ("claim", {}),
+    ("report", {"type": "account", "reason": "spam", "uuid": TERMS_UUID}),
+    ("suspend", {"reason": "reason"}), ("reinstate", {"reason": "reason"}),
+    ("remove", {"reason": "reason"}), ("dismiss", {"reason": "reason"}),
+    ("support", {}), ("role", {"role": "moderator"}), ("expiry", {"days": 30}),
+    ("category", {"name": "Pilot", "active": True}),
+    ("publish", {"title": "Terms", "body": "Rules", "type": "terms", "version": "1"}),
+    ("deletion", {"source": "android"}), ("process", {"status": "verified", "note": "Checked"}),
+    ("backup", {"status": "scheduled", "scheduledAt": "2026-01-01T00:00:00+00:00"}),
+])
+def test_operations_bind_actor_and_reject_denials(api, operation, body):
+    client, db = api
+    path = f"/api/actions/{operation}/{CATEGORY_UUID}"
+    method = client.get if body is None else client.post
+    assert method(path, json=body).status_code == 401
+    db.operation = lambda *args: None
+    assert method(path, json=body, headers=AUTH).status_code == 403
+    calls = []
+    db.operation = lambda *args: calls.append(args) or {"uuid": CATEGORY_UUID}
+    result = method(path, json=body, headers=AUTH)
+    assert result.status_code == 200
+    assert result.headers["Cache-Control"] == "private, no-store"
+    assert calls[0][1:] == (ACCOUNT_UUID, operation, CATEGORY_UUID, body or {})
+
+
 @pytest.mark.parametrize("op", ["open", "confirm", "cancel", "read"])
 def test_exchange_and_receipts_bind_participant(api, op):
     client, db = api

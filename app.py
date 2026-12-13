@@ -23,6 +23,7 @@ from moth_gold.responses import response
 from moth_gold.reviews import list_member_reviews, submit_review
 from moth_gold.sync import pull as sync_pull, push as sync_push
 from moth_gold.table_registry import TABLES
+from moth_gold.operations import run
 from moth_gold.photos import listing_photo
 
 
@@ -182,6 +183,13 @@ def create_app(database_factory=None):
         if result is None:
             raise ApiError(403, "FORBIDDEN", "This exchange action is not available.")
         return response(result, "OK", "Exchange updated.")
+
+    @application.route("/api/actions/<op>/<target>", methods=["GET", "POST"])
+    def marketplace_operation(op, target):
+        read = request.method in {"GET", "HEAD"}
+        body = {} if read or not request.data else request.get_json()
+        result = run(database(), request.headers.get("Authorization"), op, target, body, read)
+        return response(result, "OK", "Operation completed.")
 
     @application.get("/api/sync/<table_name>")
     def sync_table_pull(table_name):

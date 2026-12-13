@@ -81,6 +81,11 @@ class SupabaseRestDatabase:
         except httpx.HTTPError as error:
             raise DatabaseRequestError("Photo storage unavailable.") from error
 
+    def operation(self, procedure, actor, op, target, data):
+        return self._request("POST", "rpc/" + procedure, rows={
+            "actor": actor, "op": op, "target": target, "data": data,
+        })
+
     def select(self, table, params):
         return self._request("GET", table, params=params)
 
