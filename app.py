@@ -20,6 +20,7 @@ from moth_gold.messaging import send_message
 from moth_gold.listings import _uuid
 from moth_gold.listings import renew_offer
 from moth_gold.responses import response
+from moth_gold.reviews import list_member_reviews, submit_review
 from moth_gold.sync import pull as sync_pull, push as sync_push
 from moth_gold.table_registry import TABLES
 
@@ -276,6 +277,20 @@ def create_app(database_factory=None):
             "OK",
             "Requests retrieved.",
         )
+
+    @application.get("/api/members/<member_uuid>/reviews")
+    def member_reviews(member_uuid):
+        db = database()
+        require_contributor(db, request.headers.get("Authorization"))
+        result = list_member_reviews(db, member_uuid, request.args)
+        return response(result, "OK", "Reviews retrieved.")
+
+    @application.post("/api/exchanges/<exchange_uuid>/review")
+    def exchange_review(exchange_uuid):
+        db = database()
+        account = require_contributor(db, request.headers.get("Authorization"))
+        result = submit_review(db, account["uuid"], exchange_uuid, request.get_json())
+        return response(result, "OK", "Review recorded.")
 
     @application.post("/api/offers/batch")
     def offers_batch():

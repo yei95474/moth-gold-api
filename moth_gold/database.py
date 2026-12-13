@@ -105,6 +105,12 @@ class SupabaseRestDatabase:
             "expected_expiry": expected_expiry, "expiry_days": days,
         })
 
+    def submit_review(self, actor_uuid, exchange_uuid, rating, body):
+        return self._request("POST", "rpc/submit_marketplace_review", rows={
+            "actor_uuid": actor_uuid, "reviewed_exchange_uuid": exchange_uuid,
+            "review_rating": rating, "review_body": body,
+        })
+
     def insert_once(self, table, rows):
         return self._request(
             "POST",

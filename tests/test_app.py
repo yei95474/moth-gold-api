@@ -492,6 +492,20 @@ def test_non_ascii_bearer_token_is_rejected(api):
     assert database.calls == []
 
 
+def test_member_reviews_require_contributor_and_scope_the_query(api):
+    client, database = api
+    url = f"/api/members/{ACCOUNT_UUID}/reviews?pageSize=2"
+    assert client.get(url).status_code == 401
+    response = client.get(url, headers={"Authorization": "Bearer test-token"})
+    assert response.status_code == 200
+    assert envelope(response)["data"] == {"items": [], "page": 1, "pageSize": 2}
+    _, table, params = database.calls[-1]
+    assert table == "review"
+    assert ("subject_uuid", f"eq.{ACCOUNT_UUID}") in params
+    assert ("archived_at", "is.null") in params
+    assert any(key == "published_at" and value.startswith("lte.") for key, value in params)
+
+
 def test_list_page_size_is_bounded(api):
     client, database = api
 
