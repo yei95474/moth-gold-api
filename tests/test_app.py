@@ -128,6 +128,24 @@ def test_public_policy_does_not_query_an_unknown_type(api):
     assert database.calls == []
 
 
+def test_policy_acceptance_uses_authenticated_account(api, monkeypatch):
+    client, database = api
+    calls = []
+
+    def accept_policy(account_uuid, policy_uuid):
+        calls.append((account_uuid, policy_uuid))
+        return policy_uuid == TERMS_UUID
+
+    monkeypatch.setattr(database, "accept_policy", accept_policy, raising=False)
+    url = f"/api/policies/{TERMS_UUID}/accept"
+    assert client.post(url).status_code == 401
+    headers = {"Authorization": "Bearer test-token"}
+    assert client.post(url, headers=headers).status_code == 200
+    assert client.post(f"/api/policies/{RULES_UUID}/accept", headers=headers).status_code == 403
+    assert client.post("/api/policies/invalid/accept", headers=headers).status_code == 400
+    assert calls == [(ACCOUNT_UUID, TERMS_UUID), (ACCOUNT_UUID, RULES_UUID)]
+
+
 def test_sync_pull_is_authenticated_and_paged(api):
     client, database = api
     database.rows["offer"] = [
@@ -393,6 +411,22 @@ def test_request_batch_retry_inserts_each_uuid_once(api):
     assert envelope(second)["data"] == {"created": 0}
     assert len(database.rows["request"]) == 1
     assert database.rows["request"][0]["owner_uuid"] == ACCOUNT_UUID
+
+
+def test_listing_publication_requires_current_effective_policies(api):
+    client, database = api
+    response = client.post("/api/requests/batch", json={"items": [{
+        "uuid": str(uuid4()),
+        "category_uuid": CATEGORY_UUID,
+        "title": "Need a ladder",
+        "description": "For one day.",
+    }]}, headers={"Authorization": "Bearer test-token"})
+
+    assert response.status_code == 201
+    policy_query = next(params for method, table, params in database.calls
+                        if method == "select" and table == "policy")
+    assert any(key == "published_at" and value.startswith("lte.") for key, value in policy_query)
+    assert any(key == "or" and "effective_at.lte." in value for key, value in policy_query)
 
 
 def test_batch_requires_bearer_token(api):

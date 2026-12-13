@@ -99,14 +99,16 @@ def _expiry_days(database):
 
 
 def _require_current_policy_acceptance(database, account_uuid):
+    now = datetime.now(timezone.utc).isoformat()
     policies = database.select(
         "policy",
         [
             ("select", "uuid,policy_type,published_at"),
             ("policy_type", "in.(terms,community_rules)"),
-            ("published_at", "not.is.null"),
+            ("published_at", "lte." + now),
+            ("or", f"(effective_at.is.null,effective_at.lte.{now})"),
             ("archived_at", "is.null"),
-            ("order", "published_at.desc"),
+            ("order", "published_at.desc,uuid.asc"),
         ],
     )
     current_by_type = {}

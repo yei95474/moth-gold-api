@@ -16,6 +16,7 @@ from moth_gold.errors import (
 )
 from moth_gold.listings import create_offers, create_requests, list_offers, list_requests
 from moth_gold.policies import current_policy
+from moth_gold.listings import _uuid
 from moth_gold.responses import response
 from moth_gold.sync import pull as sync_pull, push as sync_push
 from moth_gold.table_registry import TABLES
@@ -206,6 +207,14 @@ def create_app(database_factory=None):
     @application.get("/api/policies/<policy_type>")
     def public_policy(policy_type):
         return response(current_policy(database(), policy_type), "OK", "Policy retrieved.")
+
+    @application.post("/api/policies/<policy_uuid>/accept")
+    def accept_policy(policy_uuid):
+        db = database()
+        account = require_contributor(db, request.headers.get("Authorization"))
+        if not db.accept_policy(account["uuid"], _uuid(policy_uuid, "policy UUID")):
+            raise ApiError(403, "FORBIDDEN", "Only current community rules and terms can be accepted.")
+        return response({"accepted": True}, "OK", "Policy accepted.")
 
     @application.get("/api/requests")
     def requests_list():

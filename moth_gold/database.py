@@ -67,6 +67,11 @@ class SupabaseRestDatabase:
     def resolve_google_account(self, subject):
         return self._request("POST", "rpc/resolve_google_account", rows={"google_subject": subject})
 
+    def accept_policy(self, account_uuid, policy_uuid):
+        return self._request("POST", "rpc/accept_marketplace_policy", rows={
+            "actor_uuid": account_uuid, "accepted_policy_uuid": policy_uuid,
+        })
+
     def insert_once(self, table, rows):
         return self._request(
             "POST",
