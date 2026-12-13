@@ -58,6 +58,29 @@ class SupabaseRestDatabase:
         except ValueError as error:
             raise DatabaseRequestError("Supabase REST returned invalid JSON") from error
 
+    def photo_record(self, actor, listing, photo_id, size):
+        return self._request("POST", "rpc/listing_photo", rows={
+            "actor": actor, "listing": listing, "photo_id": photo_id, "bytes_count": size,
+        })
+
+    def photo_bytes(self, path, content=None):
+        if not re.fullmatch(r"[0-9a-f-]{36}/[0-9a-f-]{36}\.jpg", path):
+            raise DatabaseRequestError("Invalid photo path.")
+        client = self._get_client()
+        url = str(client.rest_url).split("/rest/v1")[0] + "/storage/v1/object/listing-photos/" + path
+        return self._photo_request(url, content)
+
+    def _photo_request(self, url, content):
+        headers = dict(self._get_client().postgrest.headers)
+        headers["Content-Type"] = "image/jpeg"
+        try:
+            result = httpx.request("GET" if content is None else "POST", url, headers=headers,
+                                   content=content, timeout=4)
+            result.raise_for_status()
+            return result.content
+        except httpx.HTTPError as error:
+            raise DatabaseRequestError("Photo storage unavailable.") from error
+
     def select(self, table, params):
         return self._request("GET", table, params=params)
 

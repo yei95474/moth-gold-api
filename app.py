@@ -23,6 +23,7 @@ from moth_gold.responses import response
 from moth_gold.reviews import list_member_reviews, submit_review
 from moth_gold.sync import pull as sync_pull, push as sync_push
 from moth_gold.table_registry import TABLES
+from moth_gold.photos import listing_photo
 
 
 def _cors_origins():
@@ -291,6 +292,17 @@ def create_app(database_factory=None):
         account = require_contributor(db, request.headers.get("Authorization"))
         result = submit_review(db, account["uuid"], exchange_uuid, request.get_json())
         return response(result, "OK", "Review recorded.")
+
+    @application.route("/api/offers/<offer_uuid>/photo", methods=["GET", "POST"])
+    def offer_photo(offer_uuid):
+        db = database()
+        listing = _uuid(offer_uuid, "offer UUID")
+        if request.method == "POST":
+            account = require_contributor(db, request.headers.get("Authorization"))
+            result = listing_photo(db, listing, account, request.get_json())
+        else:
+            result = listing_photo(db, listing)
+        return response(result, "OK", "Listing photo.")
 
     @application.post("/api/offers/batch")
     def offers_batch():

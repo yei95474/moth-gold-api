@@ -547,3 +547,13 @@ def test_exchange_and_receipts_bind_participant(api, op):
     db.mark_message_read = lambda actor, msg: "2026-01-01" if (actor, msg) == (ACCOUNT_UUID, CATEGORY_UUID) else None
     assert client.post(path).status_code == 401
     assert client.post(path, headers=AUTH, json={"uuid": RULES_UUID}).status_code == 200
+
+
+def test_photo_invalid_owner_and_missing(api):
+    client, db = api
+    db.photo_record = lambda *args: None
+    path = f"/api/offers/{CATEGORY_UUID}/photo"
+    assert client.get(path).status_code == 404
+    assert client.post(path, headers=AUTH, json={"jpeg": "x"}).status_code == 403
+    db.photo_record = lambda *args: {"allowed": True}
+    assert client.post(path, headers=AUTH, json={"jpeg": "x"}).status_code == 400
