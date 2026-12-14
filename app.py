@@ -14,7 +14,7 @@ from moth_gold.errors import (
     DatabaseConfigurationError,
     DatabaseRequestError,
 )
-from moth_gold.listings import create_offers, create_requests, list_offers, list_requests
+from moth_gold.listings import create_offers, create_requests, get_public_offer, list_offers, list_requests
 from moth_gold.policies import current_policy
 from moth_gold.messaging import send_message
 from moth_gold.listings import _uuid
@@ -270,6 +270,15 @@ def create_app(database_factory=None):
         database().select("setting", [("select", "uuid"), ("limit", "1")])
         return response({"status": "ok"}, "HEALTHY", "Service is healthy.")
 
+    @application.get("/api/categories")
+    def categories():
+        items = database().select("category", [
+            ("select", "uuid,name,is_active,rank"),
+            ("archived_at", "is.null"),
+            ("order", "rank.asc,name.asc,uuid.asc"),
+        ])
+        return response({"items": items}, "OK", "Categories retrieved.")
+
     @application.get("/api/offers")
     def offers():
         return response(
@@ -277,6 +286,10 @@ def create_app(database_factory=None):
             "OK",
             "Offers retrieved.",
         )
+
+    @application.get("/api/offers/<offer_uuid>")
+    def public_offer(offer_uuid):
+        return response(get_public_offer(database(), offer_uuid), "OK", "Offer retrieved.")
 
     @application.get("/api/policies/<policy_type>")
     def public_policy(policy_type):

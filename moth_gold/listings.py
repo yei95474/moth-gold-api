@@ -263,7 +263,7 @@ def _valid_filter_uuid(value, name):
     return _uuid(value, name)
 
 
-def _read_page(database, table, columns, active_status, args):
+def _read_page(database, table, columns, active_status, args, listing_uuid=None):
     page, page_size, offset = _page_args(args)
     params = [
         ("select", columns),
@@ -274,6 +274,8 @@ def _read_page(database, table, columns, active_status, args):
         ("limit", str(page_size)),
         ("offset", str(offset)),
     ]
+    if listing_uuid is not None:
+        params.extend([("uuid", "eq." + listing_uuid), ("removed_at", "is.null")])
     category_uuid = _valid_filter_uuid(args.get("categoryUuid"), "categoryUuid")
     if category_uuid:
         params.append(("category_uuid", "eq." + category_uuid))
@@ -348,6 +350,14 @@ def _read_page(database, table, columns, active_status, args):
 
 def list_offers(database, args):
     return _read_page(database, "offer", OFFER_COLUMNS, "active", args)
+
+
+def get_public_offer(database, offer_uuid):
+    offer_uuid = _uuid(offer_uuid, "offer UUID")
+    items = _read_page(database, "offer", OFFER_COLUMNS, "active", {}, listing_uuid=offer_uuid)["items"]
+    if not items:
+        raise ApiError(404, "NOT_FOUND", "Offer unavailable.")
+    return items[0]
 
 
 def list_requests(database, args):
